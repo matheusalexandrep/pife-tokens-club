@@ -29,7 +29,7 @@ function Rules() {
         <section>
           <h2 className="text-foreground text-lg mb-3">01 · A mesa</h2>
           <p>
-            De 2 a 4 jogadores, dois baralhos de 52 cartas e nenhum curinga. Cada jogador recebe 9
+            De 2 a 6 jogadores, dois baralhos de 52 cartas e nenhum curinga. Cada jogador recebe 9
             cartas. A primeira vez é sorteada. Não há login: basta colocar seu nome e entrar.
           </p>
         </section>

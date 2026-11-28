@@ -1,8 +1,14 @@
 import { describe, it, expect } from "vitest";
 import {
   cardInfo,
+  EMPTY_LOBBY_TTL_SECONDS,
+  isLobbyVisible,
+  LOBBY_CAPACITIES,
+  lobbyEmptyRemainingSeconds,
   lobbyLossPenalty,
   lobbyMatchTokens,
+  MAX_LOBBY_CAPACITY,
+  MIN_LOBBY_CAPACITY,
   orderCards,
   playerDisplayName,
   playerInitials,
@@ -58,5 +64,65 @@ describe("Player display name and initials", () => {
 
   it("falls back to short ID when player name is missing", () => {
     expect(playerDisplayName({ user_id: "abcd1234" })).toBe("Jogador ABCD");
+  });
+});
+
+describe("Empty lobby 1-minute countdown and visibility", () => {
+  const baseNow = Date.parse("2026-11-28T12:00:00.000Z");
+
+  it("hides pre-seeded empty lobbies without a host on the home screen", () => {
+    const seeded = {
+      status: "waiting",
+      player_count: 0,
+      host_id: null,
+      created_at: "2026-11-28T11:59:50.000Z",
+    };
+    expect(lobbyEmptyRemainingSeconds(seeded, baseNow)).toBe(0);
+    expect(isLobbyVisible(seeded, baseNow)).toBe(false);
+  });
+
+  it("keeps a newly emptied lobby visible with a 1-minute countdown", () => {
+    const emptied = {
+      status: "waiting",
+      player_count: 0,
+      host_id: null,
+      created_at: "2026-11-28T11:50:00.000Z",
+      empty_since: "2026-11-28T11:59:35.000Z",
+    };
+    expect(EMPTY_LOBBY_TTL_SECONDS).toBe(60);
+    expect(lobbyEmptyRemainingSeconds(emptied, baseNow)).toBe(35);
+    expect(isLobbyVisible(emptied, baseNow)).toBe(true);
+  });
+
+  it("hides an empty lobby once 60 seconds have passed", () => {
+    const expired = {
+      status: "waiting",
+      player_count: 0,
+      host_id: null,
+      created_at: "2026-11-28T11:50:00.000Z",
+      empty_since: "2026-11-28T11:59:00.000Z",
+    };
+    expect(lobbyEmptyRemainingSeconds(expired, baseNow)).toBe(0);
+    expect(isLobbyVisible(expired, baseNow)).toBe(false);
+  });
+
+  it("always keeps active non-empty lobbies visible with no countdown", () => {
+    const active = {
+      status: "waiting",
+      player_count: 2,
+      host_id: "00000000-0000-0000-0000-000000000001",
+      created_at: "2026-11-28T10:00:00.000Z",
+    };
+    expect(lobbyEmptyRemainingSeconds(active, baseNow)).toBeNull();
+    expect(isLobbyVisible(active, baseNow)).toBe(true);
+  });
+});
+
+describe("Lobby capacity limits", () => {
+  it("supports from 2 up to 6 players with 2 decks", () => {
+    expect(MIN_LOBBY_CAPACITY).toBe(2);
+    expect(MAX_LOBBY_CAPACITY).toBe(6);
+    expect(LOBBY_CAPACITIES).toEqual([2, 3, 4, 5, 6]);
+    expect(104 - MAX_LOBBY_CAPACITY * 9 - 1).toBe(49);
   });
 });

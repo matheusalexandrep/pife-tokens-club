@@ -96,7 +96,7 @@ describe.skipIf(!url || !key || !adminKey)("Authoritative Pife database (no-logi
     if (!key || !adminKey) throw new Error("Missing test credentials");
     anon = makeClient(key);
     admin = makeClient(adminKey);
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 6; i++) {
       players.push({
         id: crypto.randomUUID(),
         secret: crypto.randomUUID(),

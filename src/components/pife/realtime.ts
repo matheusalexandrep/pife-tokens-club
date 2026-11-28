@@ -26,11 +26,13 @@ export function useLobbyUpdates(room?: string) {
       refresh,
     );
     if (!room) {
-      channel.on(
-        "postgres_changes",
-        { event: "INSERT", schema: "public", table: "lobbies", filter: "private=eq.false" },
-        refresh,
-      );
+      channel
+        .on(
+          "postgres_changes",
+          { event: "INSERT", schema: "public", table: "lobbies", filter: "private=eq.false" },
+          refresh,
+        )
+        .on("postgres_changes", { event: "DELETE", schema: "public", table: "lobbies" }, refresh);
     }
     channel.subscribe((status) => {
       setConnected(status === "SUBSCRIBED");

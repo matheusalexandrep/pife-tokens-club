@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/dialog";
 import { gameAction, roomState } from "@/lib/pife/game.functions";
 import {
+  lobbyEmptyRemainingSeconds,
   lobbyLossPenalty,
   lobbyMatchTokens,
   orderCards,
@@ -91,6 +92,7 @@ function GameRoom() {
   const [drag, setDrag] = useState<number | null>(null);
   const [leave, setLeave] = useState(false);
   const [seconds, setSeconds] = useState(0);
+  const [emptySeconds, setEmptySeconds] = useState<number | null>(null);
 
   const own = room?.players.find((p) => p.user_id === player?.id);
   const ownEliminated = Boolean(own?.eliminated || (own && own.points <= 0));
@@ -142,6 +144,17 @@ function GameRoom() {
     ]);
     setSelected(null);
   }, [handKey]);
+
+  useEffect(() => {
+    if (!room || room.lobby.player_count > 0) {
+      setEmptySeconds(null);
+      return;
+    }
+    const tick = () => setEmptySeconds(lobbyEmptyRemainingSeconds(room.lobby));
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [room]);
 
   useEffect(() => {
     const tick = () =>
@@ -332,7 +345,19 @@ function GameRoom() {
               </div>
             )}
 
-            {room.lobby.status === "finished" ? (
+            {emptySeconds === 0 ? (
+              <div className="empty-state mt-6">
+                <Clock size={30} />
+                <h2 className="text-xl text-foreground mb-2">Esta sala expirou.</h2>
+                <p className="text-xs mb-5">
+                  A sala ficou sem jogadores por mais de 1 minuto e foi encerrada.
+                </p>
+                <Button onClick={() => navigate({ to: "/" })}>
+                  Voltar ao salão
+                  <ArrowLeft />
+                </Button>
+              </div>
+            ) : room.lobby.status === "finished" ? (
               <>
                 <div className="winner-banner">
                   <Trophy className="mx-auto" size={42} />
@@ -508,6 +533,12 @@ function GameRoom() {
                         {tokenFormat(matchTokens)} tokens iniciais (-{tokenFormat(lossPenalty)} por
                         vitória).
                       </p>
+                      {emptySeconds !== null && emptySeconds > 0 && (
+                        <p className="text-gold mt-3 flex items-center justify-center gap-1.5">
+                          <Clock size={13} />
+                          Sala vazia · será removida em {emptySeconds}s
+                        </p>
+                      )}
                       {isHost ? (
                         <Button
                           className="mt-6"
@@ -670,7 +701,9 @@ function GameRoom() {
             <DialogDescription>
               {room?.lobby.status === "playing"
                 ? "Ao sair agora, você abandona a partida em andamento."
-                : "Você pode voltar ao salão e escolher outra mesa."}
+                : room && room.lobby.player_count <= 1
+                  ? "Se todos saírem, a sala ficará vazia e sumirá automaticamente em 1 minuto."
+                  : "Você pode voltar ao salão e escolher outra mesa."}
             </DialogDescription>
           </DialogHeader>
           <div className="flex gap-3 justify-end">

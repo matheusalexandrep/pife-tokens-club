@@ -12,7 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { gameAction } from "@/lib/pife/game.functions";
-import { tokenFormat, validateMatchTokenConfig } from "@/lib/pife/types";
+import { LOBBY_CAPACITIES, tokenFormat, validateMatchTokenConfig } from "@/lib/pife/types";
 import { usePlayer } from "./player-context";
 import { Coins, Lock, Globe, ArrowRight } from "lucide-react";
 import { toast } from "sonner";
@@ -131,9 +131,11 @@ export function LobbyDialog({
                 <label className="field">
                   Jogadores
                   <select aria-label="Jogadores" name="capacity" defaultValue="4">
-                    <option value="2">2 jogadores</option>
-                    <option value="3">3 jogadores</option>
-                    <option value="4">4 jogadores</option>
+                    {LOBBY_CAPACITIES.map((count) => (
+                      <option key={count} value={String(count)}>
+                        {count} jogadores
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <label className="field">

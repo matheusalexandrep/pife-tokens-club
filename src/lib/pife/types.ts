@@ -13,7 +13,36 @@ export type Lobby = {
   player_count: number;
   revision: number;
   created_at: string;
+  empty_since?: string | null;
 };
+
+export const EMPTY_LOBBY_TTL_SECONDS = 60;
+export const MIN_LOBBY_CAPACITY = 2;
+export const MAX_LOBBY_CAPACITY = 6;
+export const LOBBY_CAPACITIES = [2, 3, 4, 5, 6] as const;
+
+export function lobbyEmptyRemainingSeconds(
+  lobby: Pick<Lobby, "player_count" | "host_id" | "created_at" | "empty_since">,
+  nowMs = Date.now(),
+): number | null {
+  if (lobby.player_count > 0) return null;
+  const rawTimestamp = lobby.empty_since ?? (lobby.host_id ? lobby.created_at : null);
+  if (!rawTimestamp) return 0;
+  const emptyAt = Date.parse(rawTimestamp);
+  if (Number.isNaN(emptyAt)) return 0;
+  const elapsedSeconds = Math.floor((nowMs - emptyAt) / 1000);
+  return Math.max(0, EMPTY_LOBBY_TTL_SECONDS - Math.max(0, elapsedSeconds));
+}
+
+export function isLobbyVisible(
+  lobby: Pick<Lobby, "status" | "player_count" | "host_id" | "created_at" | "empty_since">,
+  nowMs = Date.now(),
+): boolean {
+  if (lobby.status === "finished") return false;
+  if (lobby.player_count > 0) return true;
+  const remaining = lobbyEmptyRemainingSeconds(lobby, nowMs);
+  return remaining !== null && remaining > 0;
+}
 
 export type Player = {
   user_id: string;

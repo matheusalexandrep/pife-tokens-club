@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
-import type { Lobby, Room } from "./types";
+import { isLobbyVisible, type Lobby, type Room } from "./types";
 
 function createAnonSupabaseClient() {
   const url = process.env["SUPABASE_URL"];
@@ -45,7 +45,8 @@ export const publicLobbies = createServerFn({ method: "GET" }).handler(async () 
     .order("created_at", { ascending: false })
     .limit(100);
   if (error) throw new Error("Não foi possível carregar as salas.");
-  return (data ?? []) as unknown as Lobby[];
+  const now = Date.now();
+  return ((data ?? []) as unknown as Lobby[]).filter((lobby) => isLobbyVisible(lobby, now));
 });
 
 const actionSchema = z.object({

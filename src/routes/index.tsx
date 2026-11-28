@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { queryOptions, useSuspenseQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Plus,
   ArrowRight,
@@ -17,6 +17,7 @@ import {
   Lock,
   UserRound,
   Check,
+  Clock,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,7 +27,14 @@ import { NameDialog } from "@/components/pife/name-dialog";
 import { LobbyDialog } from "@/components/pife/lobby-dialogs";
 import { useLobbyUpdates } from "@/components/pife/realtime";
 import { publicLobbies, gameAction } from "@/lib/pife/game.functions";
-import { lobbyLossPenalty, lobbyMatchTokens, tokenFormat } from "@/lib/pife/types";
+import {
+  isLobbyVisible,
+  LOBBY_CAPACITIES,
+  lobbyEmptyRemainingSeconds,
+  lobbyLossPenalty,
+  lobbyMatchTokens,
+  tokenFormat,
+} from "@/lib/pife/types";
 import tableAsset from "@/assets/pife-table.asset.json";
 import { toast } from "sonner";
 
@@ -72,12 +80,69 @@ function Index() {
   const [winRule, setWinRule] = useState("all");
   const [capacity, setCapacity] = useState("all");
   const [busy, setBusy] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [localEmptySince, setLocalEmptySince] = useState<Record<string, string>>({});
+  const previousCounts = useRef<Map<string, number>>(new Map());
   const act = useServerFn(gameAction);
   const navigate = useNavigate();
   const query = useQueryClient();
 
-  const rooms = publicRooms.filter(
+  useEffect(() => {
+    const nowIso = new Date().toISOString();
+    let changed = false;
+    const next: Record<string, string> = {};
+    for (const r of publicRooms) {
+      const prev = previousCounts.current.get(r.id);
+      if (r.player_count === 0 && !r.empty_since) {
+        if (prev !== undefined && prev > 0) {
+          next[r.id] = nowIso;
+          changed = true;
+        }
+      }
+      previousCounts.current.set(r.id, r.player_count);
+    }
+    setLocalEmptySince((current) => {
+      const updated: Record<string, string> = { ...current };
+      let dirty = changed;
+      for (const r of publicRooms) {
+        const emptyTimestamp = next[r.id];
+        if (r.player_count > 0 && updated[r.id]) {
+          delete updated[r.id];
+          dirty = true;
+        } else if (emptyTimestamp && !updated[r.id]) {
+          updated[r.id] = emptyTimestamp;
+          dirty = true;
+        }
+      }
+      return dirty ? updated : current;
+    });
+  }, [publicRooms]);
+
+  const enrichedRooms = useMemo(
+    () =>
+      publicRooms.map((r) =>
+        r.player_count === 0 && !r.empty_since && localEmptySince[r.id]
+          ? { ...r, empty_since: localEmptySince[r.id] ?? null }
+          : r,
+      ),
+    [publicRooms, localEmptySince],
+  );
+
+  const hasEmptyCounting = enrichedRooms.some(
+    (r) => r.player_count === 0 && isLobbyVisible(r, now),
+  );
+
+  useEffect(() => {
+    if (!hasEmptyCounting) return;
+    const timer = setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [hasEmptyCounting]);
+
+  const rooms = enrichedRooms.filter(
     (r) =>
+      isLobbyVisible(r, now) &&
       (tab !== "public" || !r.private) &&
       (tab !== "private" || r.private) &&
       (winRule === "all" || r.win_cards === Number(winRule)) &&
@@ -258,9 +323,11 @@ function Index() {
               onChange={(e) => setCapacity(e.target.value)}
             >
               <option value="all">Todos os jogadores</option>
-              <option value="2">2 jogadores</option>
-              <option value="3">3 jogadores</option>
-              <option value="4">4 jogadores</option>
+              {LOBBY_CAPACITIES.map((count) => (
+                <option key={count} value={String(count)}>
+                  {count} jogadores
+                </option>
+              ))}
             </select>
           </div>
         </div>
@@ -270,6 +337,7 @@ function Index() {
               const Icon = [Spade, Club, Diamond][i % 3] ?? Spade;
               const matchTokens = lobbyMatchTokens(r);
               const lossPenalty = lobbyLossPenalty(r);
+              const emptyRemaining = lobbyEmptyRemainingSeconds(r, now);
               return (
                 <article className="room-card" key={r.id}>
                   <div className="room-card-top">
@@ -279,8 +347,17 @@ function Index() {
                       <Icon size={23} />
                     </div>
                     <span className="room-status">
-                      <span className="status-dot" />
-                      {r.status === "playing" ? "Em jogo" : "Aguardando jogadores"}
+                      {emptyRemaining !== null ? (
+                        <>
+                          <Clock size={12} className="text-gold shrink-0" />
+                          <span className="text-gold">Vazia · some em {emptyRemaining}s</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="status-dot" />
+                          {r.status === "playing" ? "Em jogo" : "Aguardando jogadores"}
+                        </>
+                      )}
                     </span>
                   </div>
                   <h3>{r.name}</h3>
@@ -332,14 +409,20 @@ function Index() {
         ) : (
           <div className="empty-state">
             <Search size={28} />
-            <h3 className="text-foreground mb-2">Nenhuma mesa por aqui</h3>
-            <p>Escolha outros filtros ou crie a sua sala.</p>
-            {tab === "private" && (
-              <Button className="mt-5" variant="outline" onClick={() => openLobbyDialog("invite")}>
-                <KeyRound />
-                Inserir convite
+            <h3 className="text-foreground mb-2">Nenhuma mesa ativa por aqui</h3>
+            <p>Apenas salas com jogadores aparecem no salão. Crie uma sala para começar!</p>
+            <div className="flex flex-wrap justify-center gap-2 mt-5">
+              <Button onClick={() => openLobbyDialog("create")}>
+                <Plus size={15} />
+                Criar minha sala
               </Button>
-            )}
+              {tab === "private" && (
+                <Button variant="outline" onClick={() => openLobbyDialog("invite")}>
+                  <KeyRound />
+                  Inserir convite
+                </Button>
+              )}
+            </div>
           </div>
         )}
       </section>

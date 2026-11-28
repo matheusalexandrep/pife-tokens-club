@@ -411,6 +411,7 @@
 }
 .seats {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
 }
 .seat {
@@ -569,7 +570,7 @@
 .opponents {
   display: flex;
   justify-content: center;
-  gap: 35px;
+  gap: 24px;
   position: relative;
   z-index: 1;
   padding: 22px;
