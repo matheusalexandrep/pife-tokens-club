@@ -1,4 +1,5 @@
 <!-- LOVABLE:BEGIN -->
+
 > [!IMPORTANT]
 > This project is connected to [Lovable](https://lovable.dev). Avoid rewriting
 > published git history — force pushing, or rebasing/amending/squashing commits
@@ -27,4 +28,14 @@ use the editor.
   `LOVABLE_API_KEY`. When Lovable does not provide one, users can bring their
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
+
 <!-- LOVABLE:END -->
+
+## Application architecture
+
+- Preserve TanStack Start and use authenticated server functions around PostgreSQL RPCs, rather than a Node daemon; this keeps the game compatible with the hosting runtime.
+- All card ownership, game actions, turn transitions and token settlement belong to atomic PostgreSQL routines; row locks prevent concurrent actions and client-side cheating.
+- Private game state has no browser table access; the room RPC returns only the caller's cards until the match finishes.
+- Keep accounts separate from wallets and match results, and identify players with a short account-ID label; this avoids creating user profiles.
+- Use filtered lobby revision subscriptions to invalidate room state and refetch on reconnection; secrets and cards never enter realtime messages.
+- The no-policy RLS on game state and membership is intentional; only caller-validated security-definer routines access these tables. The public ranking RPC exposes aggregate results and anonymous account-ID labels only.

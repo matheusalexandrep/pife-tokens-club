@@ -1,0 +1,92 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { AppShell } from "@/components/pife/app-shell";
+import { PlayingCard } from "@/components/pife/playing-card";
+export const Route = createFileRoute("/regras")({
+  head: () => ({
+    meta: [
+      { title: "Regras do Pife — Pife Club" },
+      {
+        name: "description",
+        content:
+          "Aprenda as regras de Pife: trincas, sequências, turnos e vitórias com 9 ou 10 cartas.",
+      },
+      { property: "og:title", content: "Regras do Pife — Pife Club" },
+      { property: "og:description", content: "Tudo para começar sua próxima rodada de Pife." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
+    ],
+  }),
+  component: Rules,
+});
+function Rules() {
+  return (
+    <AppShell title="Como jogar">
+      <span className="eyebrow">BOAS CARTAS COMEÇAM AQUI</span>
+      <h1 className="page-title">O jogo é Pife. A diversão é de todos.</h1>
+      <div className="max-w-3xl mt-9 rules-list">
+        <section>
+          <h2 className="text-foreground text-lg mb-3">01 · A mesa</h2>
+          <p>
+            De 2 a 4 jogadores, dois baralhos de 52 cartas e nenhum curinga. Cada jogador recebe 9
+            cartas. A primeira vez é sorteada.
+          </p>
+        </section>
+        <section>
+          <h2 className="text-foreground text-lg mb-3">02 · Os jogos</h2>
+          <p>
+            <strong>Trinca:</strong> três ou quatro cartas do mesmo valor, com naipes diferentes.
+          </p>
+          <div className="flex gap-2 my-5">
+            {[12, 25, 38].map((c) => (
+              <PlayingCard key={c} id={c} />
+            ))}
+          </div>
+          <p>
+            <strong>Sequência:</strong> três ou mais cartas seguidas, do mesmo naipe. O ás vale 1,
+            antes do 2; não há sequência K-A-2.
+          </p>
+          <div className="flex gap-2 my-5">
+            {[3, 4, 5].map((c) => (
+              <PlayingCard key={c} id={c} />
+            ))}
+          </div>
+        </section>
+        <section>
+          <h2 className="text-foreground text-lg mb-3">03 · A sua vez</h2>
+          <p>
+            Compre uma carta do monte ou pegue a última carta da lixeira. Organize sua mão, descarte
+            uma carta e passe a vez. Você tem 120 segundos; depois disso, outro jogador pode passar
+            seu turno. Uma queda de conexão não remove você da partida.
+          </p>
+        </section>
+        <section>
+          <h2 className="text-foreground text-lg mb-3">04 · Hora de bater</h2>
+          <p>
+            <strong>Com 9 cartas:</strong> depois de comprar, complete três jogos de três cartas e
+            descarte a carta excedente ao bater.
+          </p>
+          <p>
+            <strong>Com 10 cartas:</strong> depois de comprar, complete jogos válidos usando as dez
+            cartas. Não é necessário descartar.
+          </p>
+        </section>
+        <section>
+          <h2 className="text-foreground text-lg mb-3">05 · Tokens e companhia</h2>
+          <p>
+            Cada nova conta recebe 1.000 tokens virtuais. A entrada é descontada apenas quando a
+            partida começa. O vencedor recebe a soma das entradas: quatro jogadores com entrada de
+            100 tokens formam um prêmio de 400 tokens.
+          </p>
+          <p>
+            Todos começam com os mesmos pontos da sala. Salas gratuitas não movimentam tokens.
+            Abandonar uma partida iniciada perde a entrada; se apenas um jogador ficar, ele recebe o
+            prêmio.
+          </p>
+          <p className="text-primary">
+            Os tokens são exclusivamente virtuais, sem compra ou conversão em dinheiro real.
+          </p>
+        </section>
+      </div>
+    </AppShell>
+  );
+}
