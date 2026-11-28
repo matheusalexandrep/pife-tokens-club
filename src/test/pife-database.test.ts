@@ -199,4 +199,31 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     expect(nextMatch.players.map((p) => p.card_count)).toEqual([9, 9, 9]);
     expect(nextMatch.players.map((p) => p.points)).toEqual([5, 5, 5]);
   });
+
+  it("purges finished lobbies so no victory history accumulates in the database", async () => {
+    const id = await fullRoom(2, 5, 5);
+    const host = players[0];
+    if (!host) throw new Error("Missing player");
+
+    await sql.query(
+      "UPDATE public.game_states SET turn_id = $1::uuid, phase = 'discard' WHERE lobby_id = $2::uuid",
+      [host.id, id],
+    );
+    await sql.query(
+      "UPDATE public.lobby_members SET hand = ARRAY[0,1,2,16,17,18,32,33,34,50] WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
+      [id, host.id],
+    );
+    await action(host, "win", id, { card: 50 });
+
+    await sql.query(
+      "UPDATE public.game_states SET updated_at = now() - interval '6 minutes' WHERE lobby_id = $1::uuid",
+      [id],
+    );
+    await sql.query("SELECT public.pife_cleanup_empty_lobbies()");
+
+    const rows = (await sql.query("SELECT id FROM public.lobbies WHERE id = $1::uuid", [
+      id,
+    ])) as Array<{ id: string }>;
+    expect(rows).toHaveLength(0);
+  });
 });

@@ -124,9 +124,23 @@ AS $$
 DECLARE
   removed integer;
 BEGIN
-  DELETE FROM public.lobbies
-  WHERE player_count = 0
-    AND coalesce(empty_since, created_at) <= now() - interval '1 minute';
+  DELETE FROM public.lobbies l
+  WHERE (
+      l.player_count = 0
+      AND (
+        l.status = 'finished'
+        OR coalesce(l.empty_since, l.created_at) <= now() - interval '1 minute'
+      )
+    )
+    OR (
+      l.status = 'finished'
+      AND EXISTS (
+        SELECT 1
+        FROM public.game_states g
+        WHERE g.lobby_id = l.id
+          AND g.updated_at <= now() - interval '5 minutes'
+      )
+    );
   GET DIAGNOSTICS removed = ROW_COUNT;
   RETURN removed;
 END;
@@ -447,13 +461,17 @@ BEGIN
       SELECT count(*) INTO new_count
       FROM public.lobby_members
       WHERE lobby_id = v_room AND NOT abandoned;
-      UPDATE public.lobbies
-      SET
-        player_count = new_count,
-        host_id = CASE WHEN host_id = p_player_id THEN next_uid ELSE host_id END,
-        empty_since = CASE WHEN new_count = 0 THEN now() ELSE NULL END,
-        revision = revision + 1
-      WHERE id = v_room;
+      IF l.status = 'finished' AND new_count = 0 THEN
+        DELETE FROM public.lobbies WHERE id = v_room;
+      ELSE
+        UPDATE public.lobbies
+        SET
+          player_count = new_count,
+          host_id = CASE WHEN host_id = p_player_id THEN next_uid ELSE host_id END,
+          empty_since = CASE WHEN new_count = 0 THEN now() ELSE NULL END,
+          revision = revision + 1
+        WHERE id = v_room;
+      END IF;
     ELSIF l.status = 'playing' THEN
       UPDATE public.lobby_members
       SET abandoned = true, hand = '{}'
