@@ -22,8 +22,11 @@ jobs:
         with:
           node-version: 22
 
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
       - name: Install dependencies
-        run: npm install --no-package-lock
+        run: bun install
 
       - name: Run unit tests
         run: npm test
