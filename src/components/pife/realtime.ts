@@ -1,56 +1,71 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
+import { useServerFn } from "@tanstack/react-start";
+import { roomRevision } from "@/lib/pife/game.functions";
 
 export function useLobbyUpdates(room?: string) {
   const query = useQueryClient();
-  const [connected, setConnected] = useState(false);
+  const checkRevision = useServerFn(roomRevision);
+  const [connected, setConnected] = useState(true);
+  const lastRevision = useRef<string | null>(null);
 
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let subscribed = false;
+    let active = true;
+    lastRevision.current = null;
+
     const refresh = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        void query.invalidateQueries({ queryKey: room ? ["room", room] : ["lobbies"] });
-      }, 100);
+      void query.invalidateQueries({ queryKey: room ? ["room", room] : ["lobbies"] });
     };
-    const channel = supabase.channel(`lobby-${room ?? "list"}-${crypto.randomUUID()}`).on(
-      "postgres_changes",
-      {
-        event: "UPDATE",
-        schema: "public",
-        table: "lobbies",
-        filter: room ? `id=eq.${room}` : "private=eq.false",
-      },
-      refresh,
-    );
-    if (!room) {
-      channel
-        .on(
-          "postgres_changes",
-          { event: "INSERT", schema: "public", table: "lobbies", filter: "private=eq.false" },
-          refresh,
-        )
-        .on("postgres_changes", { event: "DELETE", schema: "public", table: "lobbies" }, refresh);
-    }
-    channel.subscribe((status) => {
-      setConnected(status === "SUBSCRIBED");
-      if (status === "SUBSCRIBED") {
-        if (subscribed) refresh();
-        subscribed = true;
+
+    const poll = async () => {
+      if (!active || document.visibilityState !== "visible") return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        setConnected(false);
+        return;
       }
-    });
+      if (!room) {
+        setConnected(true);
+        refresh();
+        return;
+      }
+      try {
+        const info = await checkRevision({ data: { room } });
+        if (!active) return;
+        setConnected(true);
+        const signature = info ? `${info.revision}:${info.status}:${info.player_count}` : "missing";
+        if (lastRevision.current !== null && lastRevision.current !== signature) {
+          refresh();
+        }
+        lastRevision.current = signature;
+      } catch {
+        if (active) setConnected(false);
+      }
+    };
+
+    const intervalMs = room ? 1500 : 4000;
+    const timer = setInterval(() => {
+      void poll();
+    }, intervalMs);
+
+    const onOnline = () => {
+      setConnected(true);
+      refresh();
+    };
+    const onOffline = () => setConnected(false);
     const onFocus = () => refresh();
-    window.addEventListener("online", onFocus);
+
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
     window.addEventListener("focus", onFocus);
+
     return () => {
-      clearTimeout(timer);
-      void supabase.removeChannel(channel);
-      window.removeEventListener("online", onFocus);
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
       window.removeEventListener("focus", onFocus);
     };
-  }, [query, room]);
+  }, [checkRevision, query, room]);
 
   return connected;
 }

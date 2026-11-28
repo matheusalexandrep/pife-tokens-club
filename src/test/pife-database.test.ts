@@ -1,34 +1,14 @@
 // @vitest-environment node
 import { beforeAll, afterAll, describe, it, expect } from "vitest";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { neon } from "@neondatabase/serverless";
 import type { Room } from "@/lib/pife/types";
 
-const url = process.env["SUPABASE_URL"];
-const key = process.env["SUPABASE_PUBLISHABLE_KEY"];
-const adminKey = process.env["SUPABASE_SERVICE_ROLE_KEY"];
+const databaseUrl = process.env["DATABASE_URL"] || process.env["NEON_DATABASE_URL"];
 
 type GuestPlayer = { id: string; secret: string; name: string };
 const players: GuestPlayer[] = [];
 const rooms: string[] = [];
-let anon: SupabaseClient;
-let admin: SupabaseClient;
-
-function makeClient(k: string) {
-  if (!url) throw new Error("Test database unavailable");
-  return createClient(url, k, {
-    auth: { persistSession: false, autoRefreshToken: false },
-    global: {
-      fetch: (input, init) => {
-        const h = new Headers(init?.headers);
-        if (k.startsWith("sb_") && h.get("Authorization") === `Bearer ${k}`) {
-          h.delete("Authorization");
-        }
-        h.set("apikey", k);
-        return fetch(input, { ...init, headers: h });
-      },
-    },
-  });
-}
+let sql: ReturnType<typeof neon>;
 
 async function action(
   p: GuestPlayer,
@@ -36,25 +16,24 @@ async function action(
   room?: string,
   payload: Record<string, unknown> = {},
 ) {
-  const r = await anon.rpc("pife_action", {
-    action: name,
-    player_id: p.id,
-    player_secret: p.secret,
-    ...(room ? { room } : {}),
-    payload,
-  });
-  if (r.error) throw new Error(r.error.message);
-  return r.data as string;
+  const rows = (await sql.query(
+    "SELECT public.pife_action($1, $2::uuid, $3::uuid, $4::uuid, $5::jsonb) AS id",
+    [name, p.id, p.secret, room ?? null, JSON.stringify(payload)],
+  )) as Array<{ id: string }>;
+  const id = rows[0]?.id;
+  if (!id) throw new Error("Missing room id");
+  return id;
 }
 
 async function state(p: GuestPlayer, id: string) {
-  const r = await anon.rpc("pife_room", {
-    room: id,
-    player_id: p.id,
-    player_secret: p.secret,
-  });
-  if (r.error) throw new Error(r.error.message);
-  return r.data as unknown as Room;
+  const rows = (await sql.query("SELECT public.pife_room($1::uuid, $2::uuid, $3::uuid) AS room", [
+    id,
+    p.id,
+    p.secret,
+  ])) as Array<{ room: Room }>;
+  const room = rows[0]?.room;
+  if (!room) throw new Error("Missing room state");
+  return room;
 }
 
 async function makeRoom(
@@ -67,7 +46,7 @@ async function makeRoom(
   const host = players[0];
   if (!host) throw new Error("Missing test player");
   const id = await action(host, "create", undefined, {
-    name: "Teste de regras",
+    name: "Teste Neon",
     capacity,
     match_tokens: matchTokens,
     loss_penalty: lossPenalty,
@@ -75,7 +54,6 @@ async function makeRoom(
     private: privateRoom,
     player_name: host.name,
   });
-  if (!id) throw new Error("Room missing");
   rooms.push(id);
   return id;
 }
@@ -91,11 +69,10 @@ async function fullRoom(capacity = 2, matchTokens = 10, lossPenalty = 2, winCard
   return id;
 }
 
-describe.skipIf(!url || !key || !adminKey)("Authoritative Pife database (no-login)", () => {
+describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () => {
   beforeAll(() => {
-    if (!key || !adminKey) throw new Error("Missing test credentials");
-    anon = makeClient(key);
-    admin = makeClient(adminKey);
+    if (!databaseUrl) throw new Error("Missing DATABASE_URL");
+    sql = neon(databaseUrl);
     for (let i = 0; i < 6; i++) {
       players.push({
         id: crypto.randomUUID(),
@@ -106,18 +83,19 @@ describe.skipIf(!url || !key || !adminKey)("Authoritative Pife database (no-logi
   });
 
   afterAll(async () => {
-    if (!admin || !rooms.length) return;
-    await admin.from("lobbies").delete().in("id", rooms);
+    if (!sql || !rooms.length) return;
+    await sql.query("DELETE FROM public.lobbies WHERE id = ANY($1::uuid[])", [rooms]);
   });
 
-  it("starts players with configured match_tokens and 9 cards each", async () => {
-    const id = await fullRoom(2, 10, 5);
+  it("supports 6-player lobbies with 9 cards each and configured match tokens", async () => {
+    const id = await fullRoom(6, 10, 2);
     const host = players[0];
     if (!host) throw new Error("Missing player");
     const s = await state(host, id);
-    expect(s.players.map((p) => p.card_count)).toEqual([9, 9]);
-    expect(s.players.map((p) => p.points)).toEqual([10, 10]);
-    expect(s.players.map((p) => p.player_name)).toEqual(["Jogador 1", "Jogador 2"]);
+    expect(s.players).toHaveLength(6);
+    expect(s.players.map((p) => p.card_count)).toEqual([9, 9, 9, 9, 9, 9]);
+    expect(s.players.map((p) => p.points)).toEqual([10, 10, 10, 10, 10, 10]);
+    expect(s.deck_count).toBe(49);
   });
 
   it("deducts loss_penalty from opponents on round win and eliminates at 0", async () => {
@@ -126,15 +104,14 @@ describe.skipIf(!url || !key || !adminKey)("Authoritative Pife database (no-logi
     const opp = players[1];
     if (!host || !opp) throw new Error("Missing players");
 
-    await admin
-      .from("game_states")
-      .update({ turn_id: host.id, phase: "discard" })
-      .eq("lobby_id", id);
-    await admin
-      .from("lobby_members")
-      .update({ hand: [0, 1, 2, 16, 17, 18, 32, 33, 34, 50] })
-      .eq("lobby_id", id)
-      .eq("user_id", host.id);
+    await sql.query(
+      "UPDATE public.game_states SET turn_id = $1::uuid, phase = 'discard' WHERE lobby_id = $2::uuid",
+      [host.id, id],
+    );
+    await sql.query(
+      "UPDATE public.lobby_members SET hand = ARRAY[0,1,2,16,17,18,32,33,34,50] WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
+      [id, host.id],
+    );
 
     await action(host, "win", id, { card: 50 });
     const afterRound1 = await state(host, id);
@@ -144,20 +121,36 @@ describe.skipIf(!url || !key || !adminKey)("Authoritative Pife database (no-logi
     expect(afterRound1.players.find((p) => p.user_id === opp.id)?.points).toBe(5);
 
     await action(host, "next_round", id);
-    await admin
-      .from("game_states")
-      .update({ turn_id: host.id, phase: "discard" })
-      .eq("lobby_id", id);
-    await admin
-      .from("lobby_members")
-      .update({ hand: [0, 1, 2, 16, 17, 18, 32, 33, 34, 50] })
-      .eq("lobby_id", id)
-      .eq("user_id", host.id);
+    await sql.query(
+      "UPDATE public.game_states SET turn_id = $1::uuid, phase = 'discard' WHERE lobby_id = $2::uuid",
+      [host.id, id],
+    );
+    await sql.query(
+      "UPDATE public.lobby_members SET hand = ARRAY[0,1,2,16,17,18,32,33,34,50] WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
+      [id, host.id],
+    );
 
     await action(host, "win", id, { card: 50 });
     const finished = await state(host, id);
     expect(finished.lobby.status).toBe("finished");
     expect(finished.winner_id).toBe(host.id);
     expect(finished.players.find((p) => p.user_id === opp.id)?.points).toBe(0);
+  });
+
+  it("marks empty lobby with empty_since and removes it after 1 minute", async () => {
+    const id = await makeRoom(2, 10, 1);
+    const host = players[0];
+    if (!host) throw new Error("Missing player");
+
+    await action(host, "leave", id);
+    await sql.query(
+      "UPDATE public.lobbies SET empty_since = now() - interval '61 seconds' WHERE id = $1::uuid",
+      [id],
+    );
+    await sql.query("SELECT public.pife_cleanup_empty_lobbies()");
+    const rows = (await sql.query("SELECT id FROM public.lobbies WHERE id = $1::uuid", [
+      id,
+    ])) as Array<{ id: string }>;
+    expect(rows).toHaveLength(0);
   });
 });

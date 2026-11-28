@@ -1,53 +1,55 @@
 import { createServerFn } from "@tanstack/react-start";
-import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { isLobbyVisible, type Lobby, type Room } from "./types";
 
-function createAnonSupabaseClient() {
-  const url = process.env["SUPABASE_URL"];
-  const key = process.env["SUPABASE_PUBLISHABLE_KEY"];
-  if (!url || !key) throw new Error("As salas estão temporariamente indisponíveis.");
-  return createClient(url, key, {
-    auth: { persistSession: false, autoRefreshToken: false },
-    global: {
-      fetch: (input, init) => {
-        const h = new Headers(init?.headers);
-        if (key.startsWith("sb_") && h.get("Authorization") === `Bearer ${key}`) {
-          h.delete("Authorization");
-        }
-        h.set("apikey", key);
-        return fetch(input, { ...init, headers: h });
-      },
-    },
-  });
-}
-
-function formatRpcError(error: { code?: string; message: string }): Error {
-  if (
-    error.code === "PGRST202" ||
-    error.code === "42501" ||
-    error.message.includes("Entre na sua conta") ||
-    error.message.includes("Could not find the function")
-  ) {
-    return new Error(
-      "O banco de dados ainda precisa ser atualizado no Lovable para jogar sem login e com tokens por partida.",
-    );
+function formatDbError(error: unknown): Error {
+  if (error instanceof Error) {
+    const code = (error as { code?: string }).code;
+    if (code === "42P01" || code === "42883") {
+      return new Error(
+        "As tabelas/funções ainda não foram criadas no Neon. Execute `npm run db:setup` após configurar DATABASE_URL.",
+      );
+    }
+    return new Error(error.message);
   }
-  return new Error(error.message);
+  return new Error("Não foi possível completar a operação no banco de dados.");
 }
 
 export const publicLobbies = createServerFn({ method: "GET" }).handler(async () => {
-  const client = createAnonSupabaseClient();
-  const { data, error } = await client
-    .from("lobbies")
-    .select("*")
-    .neq("status", "finished")
-    .order("created_at", { ascending: false })
-    .limit(100);
-  if (error) throw new Error("Não foi possível carregar as salas.");
-  const now = Date.now();
-  return ((data ?? []) as unknown as Lobby[]).filter((lobby) => isLobbyVisible(lobby, now));
+  const { getNeonSql } = await import("@/lib/db/neon.server");
+  try {
+    const sql = getNeonSql();
+    await sql.query("SELECT public.pife_cleanup_empty_lobbies()");
+    const rows = await sql.query(
+      `SELECT id, name, host_id, capacity, match_tokens, loss_penalty, win_cards,
+              private, status, player_count, revision, empty_since, created_at
+       FROM public.lobbies
+       WHERE status <> 'finished' AND NOT private
+       ORDER BY created_at DESC
+       LIMIT 100`,
+    );
+    const now = Date.now();
+    return (rows as unknown as Lobby[]).filter((lobby) => isLobbyVisible(lobby, now));
+  } catch (error) {
+    throw formatDbError(error);
+  }
 });
+
+export const roomRevision = createServerFn({ method: "POST" })
+  .inputValidator(z.object({ room: z.string().uuid() }))
+  .handler(async ({ data }) => {
+    const { getNeonSql } = await import("@/lib/db/neon.server");
+    try {
+      const sql = getNeonSql();
+      const rows = (await sql.query(
+        "SELECT revision, status, player_count FROM public.lobbies WHERE id = $1::uuid",
+        [data.room],
+      )) as Array<{ revision: number; status: string; player_count: number }>;
+      return rows[0] ?? null;
+    } catch (error) {
+      throw formatDbError(error);
+    }
+  });
 
 const actionSchema = z.object({
   action: z.enum([
@@ -72,16 +74,23 @@ const actionSchema = z.object({
 export const gameAction = createServerFn({ method: "POST" })
   .inputValidator(actionSchema)
   .handler(async ({ data }) => {
-    const client = createAnonSupabaseClient();
-    const { data: result, error } = await client.rpc("pife_action", {
-      action: data.action,
-      player_id: data.player_id,
-      player_secret: data.player_secret,
-      ...(data.room ? { room: data.room } : {}),
-      payload: data.payload ?? {},
-    });
-    if (error) throw formatRpcError(error);
-    return result as string | null;
+    const { getNeonSql } = await import("@/lib/db/neon.server");
+    try {
+      const sql = getNeonSql();
+      const rows = (await sql.query(
+        "SELECT public.pife_action($1, $2::uuid, $3::uuid, $4::uuid, $5::jsonb) AS id",
+        [
+          data.action,
+          data.player_id,
+          data.player_secret,
+          data.room ?? null,
+          JSON.stringify(data.payload ?? {}),
+        ],
+      )) as Array<{ id: string | null }>;
+      return rows[0]?.id ?? null;
+    } catch (error) {
+      throw formatDbError(error);
+    }
   });
 
 export const roomState = createServerFn({ method: "POST" })
@@ -93,12 +102,17 @@ export const roomState = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data }) => {
-    const client = createAnonSupabaseClient();
-    const { data: result, error } = await client.rpc("pife_room", {
-      room: data.room,
-      player_id: data.player_id,
-      player_secret: data.player_secret,
-    });
-    if (error) throw formatRpcError(error);
-    return result as unknown as Room;
+    const { getNeonSql } = await import("@/lib/db/neon.server");
+    try {
+      const sql = getNeonSql();
+      const rows = (await sql.query(
+        "SELECT public.pife_room($1::uuid, $2::uuid, $3::uuid) AS room",
+        [data.room, data.player_id, data.player_secret],
+      )) as Array<{ room: Room }>;
+      const room = rows[0]?.room;
+      if (!room) throw new Error("Sala não encontrada.");
+      return room;
+    } catch (error) {
+      throw formatDbError(error);
+    }
   });

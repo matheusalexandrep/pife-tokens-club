@@ -1,0 +1,642 @@
+-- Pife Club — Neon PostgreSQL Schema & Authoritative Game Routines
+-- Sem login (identificação por nome + player_id/player_secret), tokens apenas por partida,
+-- capacidade de 2 a 6 jogadores e expiração automática de salas vazias após 1 minuto.
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+CREATE TABLE IF NOT EXISTS public.lobbies (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL CHECK (length(trim(name)) BETWEEN 3 AND 50),
+  host_id uuid,
+  capacity integer NOT NULL CHECK (capacity BETWEEN 2 AND 6),
+  match_tokens integer NOT NULL DEFAULT 10 CHECK (match_tokens BETWEEN 1 AND 100000),
+  loss_penalty integer NOT NULL DEFAULT 1 CHECK (loss_penalty BETWEEN 1 AND 100000),
+  win_cards integer NOT NULL CHECK (win_cards IN (9, 10)),
+  private boolean NOT NULL DEFAULT false,
+  status text NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'playing', 'finished')),
+  player_count integer NOT NULL DEFAULT 0 CHECK (player_count >= 0),
+  revision integer NOT NULL DEFAULT 0,
+  empty_since timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (loss_penalty <= match_tokens)
+);
+
+CREATE TABLE IF NOT EXISTS public.lobby_members (
+  lobby_id uuid NOT NULL REFERENCES public.lobbies(id) ON DELETE CASCADE,
+  user_id uuid NOT NULL,
+  player_name text NOT NULL CHECK (length(trim(player_name)) BETWEEN 2 AND 24),
+  player_secret uuid NOT NULL,
+  seat integer NOT NULL,
+  hand integer[] NOT NULL DEFAULT '{}',
+  points integer NOT NULL CHECK (points >= 0),
+  eliminated boolean NOT NULL DEFAULT false,
+  abandoned boolean NOT NULL DEFAULT false,
+  PRIMARY KEY (lobby_id, user_id),
+  UNIQUE (lobby_id, seat)
+);
+
+CREATE TABLE IF NOT EXISTS public.game_states (
+  lobby_id uuid PRIMARY KEY REFERENCES public.lobbies(id) ON DELETE CASCADE,
+  invite text UNIQUE,
+  deck integer[] NOT NULL DEFAULT '{}',
+  discard integer[] NOT NULL DEFAULT '{}',
+  turn_id uuid,
+  phase text NOT NULL DEFAULT 'draw' CHECK (phase IN ('draw', 'discard', 'round_end')),
+  round_number integer NOT NULL DEFAULT 1,
+  round_winner_id uuid,
+  winner_id uuid,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  revealed jsonb NOT NULL DEFAULT '[]'
+);
+
+CREATE INDEX IF NOT EXISTS lobby_members_user_idx ON public.lobby_members(user_id, lobby_id);
+CREATE INDEX IF NOT EXISTS lobbies_host_idx ON public.lobbies(host_id);
+CREATE INDEX IF NOT EXISTS lobbies_empty_idx ON public.lobbies(player_count, empty_since) WHERE player_count = 0;
+
+CREATE OR REPLACE FUNCTION public.valid_meld(cards integer[])
+RETURNS boolean
+LANGUAGE sql
+IMMUTABLE
+AS $$
+  WITH c AS (
+    SELECT (v % 52) % 13 + 1 AS r, (v % 52) / 13 AS s
+    FROM unnest(cards) v
+  )
+  SELECT cardinality(cards) >= 3 AND (
+    (SELECT count(DISTINCT r) = 1 AND count(DISTINCT s) = count(*) FROM c)
+    OR
+    (SELECT count(DISTINCT s) = 1 AND count(DISTINCT r) = count(*) AND max(r) - min(r) + 1 = count(*) FROM c)
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.winning_groups(cards integer[], triples_only boolean DEFAULT false)
+RETURNS jsonb
+LANGUAGE plpgsql
+IMMUTABLE
+AS $$
+DECLARE
+  n integer := cardinality(cards);
+  mask integer;
+  chosen integer[];
+  remaining integer[];
+  rest jsonb;
+  i integer;
+BEGIN
+  IF n = 0 THEN
+    RETURN '[]'::jsonb;
+  END IF;
+  IF n < 3 OR n > 10 THEN
+    RETURN NULL;
+  END IF;
+  FOR mask IN 1..((1 << n) - 1) LOOP
+    IF (mask & 1) = 0 THEN
+      CONTINUE;
+    END IF;
+    chosen := '{}';
+    remaining := '{}';
+    FOR i IN 1..n LOOP
+      IF (mask & (1 << (i - 1))) <> 0 THEN
+        chosen := array_append(chosen, cards[i]);
+      ELSE
+        remaining := array_append(remaining, cards[i]);
+      END IF;
+    END LOOP;
+    IF (NOT triples_only OR cardinality(chosen) = 3) AND public.valid_meld(chosen) THEN
+      rest := public.winning_groups(remaining, triples_only);
+      IF rest IS NOT NULL THEN
+        RETURN jsonb_build_array(to_jsonb(chosen)) || rest;
+      END IF;
+    END IF;
+  END LOOP;
+  RETURN NULL;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.pife_cleanup_empty_lobbies()
+RETURNS integer
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  removed integer;
+BEGIN
+  DELETE FROM public.lobbies
+  WHERE player_count = 0
+    AND coalesce(empty_since, created_at) <= now() - interval '1 minute';
+  GET DIAGNOSTICS removed = ROW_COUNT;
+  RETURN removed;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.pife_deal_round(
+  p_room uuid,
+  p_round_number integer,
+  p_first_turn uuid DEFAULT NULL
+)
+RETURNS void
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  d integer[];
+  x record;
+  starter uuid;
+BEGIN
+  SELECT array_agg(v ORDER BY random()) INTO d FROM generate_series(0, 103) v;
+
+  UPDATE public.lobby_members
+  SET hand = '{}'
+  WHERE lobby_id = p_room AND (abandoned OR eliminated);
+
+  FOR x IN
+    SELECT user_id
+    FROM public.lobby_members
+    WHERE lobby_id = p_room AND NOT abandoned AND NOT eliminated
+    ORDER BY seat
+  LOOP
+    UPDATE public.lobby_members
+    SET hand = d[1:9]
+    WHERE lobby_id = p_room AND user_id = x.user_id;
+    d := d[10:cardinality(d)];
+  END LOOP;
+
+  IF p_first_turn IS NOT NULL AND EXISTS (
+    SELECT 1
+    FROM public.lobby_members
+    WHERE lobby_id = p_room AND user_id = p_first_turn AND NOT abandoned AND NOT eliminated
+  ) THEN
+    starter := p_first_turn;
+  ELSE
+    SELECT user_id INTO starter
+    FROM public.lobby_members
+    WHERE lobby_id = p_room AND NOT abandoned AND NOT eliminated
+    ORDER BY random()
+    LIMIT 1;
+  END IF;
+
+  UPDATE public.game_states
+  SET
+    deck = d[2:cardinality(d)],
+    discard = ARRAY[d[1]],
+    turn_id = starter,
+    phase = 'draw',
+    round_number = p_round_number,
+    round_winner_id = NULL,
+    revealed = '[]'::jsonb,
+    updated_at = now()
+  WHERE lobby_id = p_room;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.pife_action(
+  p_action text,
+  p_player_id uuid,
+  p_player_secret uuid,
+  p_room uuid DEFAULT NULL,
+  p_payload jsonb DEFAULT '{}'
+)
+RETURNS uuid
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  l public.lobbies;
+  g public.game_states;
+  p public.lobby_members;
+  d integer[];
+  h integer[];
+  card integer;
+  cnt integer;
+  new_count integer;
+  next_uid uuid;
+  groups jsonb;
+  x record;
+  v_name text;
+  v_room_name text;
+  v_capacity integer;
+  v_match_tokens integer;
+  v_loss_penalty integer;
+  v_win_cards integer;
+  v_action text := p_action;
+  v_room uuid := p_room;
+BEGIN
+  PERFORM public.pife_cleanup_empty_lobbies();
+
+  IF p_player_id IS NULL OR p_player_secret IS NULL THEN
+    RAISE EXCEPTION 'Informe seu nome para jogar.';
+  END IF;
+
+  IF v_action = 'create' THEN
+    v_room_name := trim(coalesce(p_payload->>'name', ''));
+    v_capacity := (p_payload->>'capacity')::int;
+    v_match_tokens := coalesce((p_payload->>'match_tokens')::int, 10);
+    v_loss_penalty := coalesce((p_payload->>'loss_penalty')::int, 1);
+    v_win_cards := (p_payload->>'win_cards')::int;
+
+    IF length(v_room_name) < 3 OR length(v_room_name) > 50 THEN
+      RAISE EXCEPTION 'O nome da sala deve ter entre 3 e 50 caracteres.';
+    END IF;
+    IF v_capacity IS NULL OR v_capacity < 2 OR v_capacity > 6 THEN
+      RAISE EXCEPTION 'A sala deve ter entre 2 e 6 jogadores.';
+    END IF;
+    IF v_match_tokens < 1 OR v_match_tokens > 100000 THEN
+      RAISE EXCEPTION 'Os tokens da partida devem estar entre 1 e 100.000.';
+    END IF;
+    IF v_loss_penalty < 1 OR v_loss_penalty > v_match_tokens THEN
+      RAISE EXCEPTION 'O desconto por vitória deve estar entre 1 e os tokens da partida.';
+    END IF;
+    IF v_win_cards NOT IN (9, 10) THEN
+      RAISE EXCEPTION 'Escolha bater com 9 ou 10 cartas.';
+    END IF;
+
+    INSERT INTO public.lobbies(name, host_id, capacity, match_tokens, loss_penalty, win_cards, private)
+    VALUES (
+      v_room_name,
+      p_player_id,
+      v_capacity,
+      v_match_tokens,
+      v_loss_penalty,
+      v_win_cards,
+      coalesce((p_payload->>'private')::boolean, false)
+    )
+    RETURNING * INTO l;
+
+    INSERT INTO public.game_states(lobby_id, invite)
+    VALUES (l.id, upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10)));
+
+    v_room := l.id;
+    v_action := 'join';
+  ELSIF v_action = 'invite' THEN
+    SELECT lobby_id INTO v_room
+    FROM public.game_states
+    WHERE invite = upper(trim(coalesce(p_payload->>'code', '')));
+    IF v_room IS NULL THEN
+      RAISE EXCEPTION 'Código de convite não encontrado.';
+    END IF;
+    v_action := 'join';
+  END IF;
+
+  SELECT * INTO l FROM public.lobbies WHERE id = v_room FOR UPDATE;
+  IF l.id IS NULL THEN
+    RAISE EXCEPTION 'Sala não encontrada ou expirada.';
+  END IF;
+  SELECT * INTO g FROM public.game_states WHERE lobby_id = v_room;
+  SELECT * INTO p FROM public.lobby_members WHERE lobby_id = v_room AND user_id = p_player_id;
+
+  IF v_action = 'join' THEN
+    v_name := trim(coalesce(p_payload->>'player_name', ''));
+    IF p.user_id IS NOT NULL THEN
+      IF p.player_secret <> p_player_secret THEN
+        RAISE EXCEPTION 'Identificação inválida para esta sala.';
+      END IF;
+      IF NOT p.abandoned THEN
+        IF length(v_name) BETWEEN 2 AND 24 AND v_name <> p.player_name THEN
+          UPDATE public.lobby_members
+          SET player_name = v_name
+          WHERE lobby_id = v_room AND user_id = p_player_id;
+          UPDATE public.lobbies SET revision = revision + 1 WHERE id = v_room;
+        END IF;
+        RETURN v_room;
+      END IF;
+    END IF;
+
+    IF length(v_name) < 2 OR length(v_name) > 24 THEN
+      RAISE EXCEPTION 'Digite um nome entre 2 e 24 caracteres.';
+    END IF;
+    IF l.private AND l.host_id <> p_player_id AND coalesce(upper(trim(p_payload->>'code')), '') <> coalesce(g.invite, '') THEN
+      RAISE EXCEPTION 'Esta sala exige um código de convite.';
+    END IF;
+    IF l.status <> 'waiting' OR l.player_count >= l.capacity THEN
+      RAISE EXCEPTION 'A sala está cheia ou já começou.';
+    END IF;
+
+    SELECT min(s) INTO cnt
+    FROM generate_series(0, l.capacity - 1) s
+    WHERE NOT EXISTS (
+      SELECT 1 FROM public.lobby_members WHERE lobby_id = v_room AND seat = s
+    );
+
+    INSERT INTO public.lobby_members(lobby_id, user_id, player_name, player_secret, seat, points)
+    VALUES (v_room, p_player_id, v_name, p_player_secret, cnt, l.match_tokens);
+
+    UPDATE public.lobbies
+    SET
+      player_count = player_count + 1,
+      host_id = coalesce(host_id, p_player_id),
+      empty_since = NULL,
+      revision = revision + 1
+    WHERE id = v_room;
+
+    RETURN v_room;
+  END IF;
+
+  IF p.user_id IS NULL OR p.player_secret <> p_player_secret OR p.abandoned THEN
+    RAISE EXCEPTION 'Você não participa desta sala.';
+  END IF;
+
+  IF v_action = 'start' THEN
+    IF l.host_id <> p_player_id OR l.status <> 'waiting' THEN
+      RAISE EXCEPTION 'Somente o anfitrião pode iniciar.';
+    END IF;
+    IF l.player_count <> l.capacity THEN
+      RAISE EXCEPTION 'Aguarde todos os jogadores.';
+    END IF;
+
+    PERFORM public.pife_deal_round(v_room, 1, NULL);
+    UPDATE public.lobbies
+    SET status = 'playing', empty_since = NULL, revision = revision + 1
+    WHERE id = v_room;
+    RETURN v_room;
+  END IF;
+
+  IF v_action = 'leave' THEN
+    IF l.status = 'waiting' THEN
+      DELETE FROM public.lobby_members WHERE lobby_id = v_room AND user_id = p_player_id;
+      SELECT user_id INTO next_uid
+      FROM public.lobby_members
+      WHERE lobby_id = v_room
+      ORDER BY seat
+      LIMIT 1;
+      new_count := GREATEST(0, l.player_count - 1);
+      UPDATE public.lobbies
+      SET
+        player_count = new_count,
+        host_id = CASE WHEN host_id = p_player_id THEN next_uid ELSE host_id END,
+        empty_since = CASE WHEN new_count = 0 THEN now() ELSE NULL END,
+        revision = revision + 1
+      WHERE id = v_room;
+    ELSIF l.status = 'playing' THEN
+      UPDATE public.lobby_members
+      SET abandoned = true, hand = '{}'
+      WHERE lobby_id = v_room AND user_id = p_player_id;
+
+      SELECT count(*) INTO cnt
+      FROM public.lobby_members
+      WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated;
+
+      IF cnt <= 1 THEN
+        SELECT user_id INTO next_uid
+        FROM public.lobby_members
+        WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated
+        ORDER BY seat
+        LIMIT 1;
+        UPDATE public.lobbies SET status = 'finished', revision = revision + 1 WHERE id = v_room;
+        UPDATE public.game_states
+        SET winner_id = next_uid, updated_at = now()
+        WHERE lobby_id = v_room;
+      ELSE
+        IF g.turn_id = p_player_id AND g.phase <> 'round_end' THEN
+          SELECT user_id INTO next_uid
+          FROM public.lobby_members
+          WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated
+          ORDER BY (seat - p.seat + l.capacity) % l.capacity
+          LIMIT 1;
+          UPDATE public.game_states
+          SET turn_id = next_uid, phase = 'draw', updated_at = now()
+          WHERE lobby_id = v_room;
+        END IF;
+        UPDATE public.lobbies SET revision = revision + 1 WHERE id = v_room;
+      END IF;
+    END IF;
+    RETURN v_room;
+  END IF;
+
+  IF l.status <> 'playing' THEN
+    RAISE EXCEPTION 'A partida não está em andamento.';
+  END IF;
+
+  IF v_action = 'next_round' THEN
+    IF g.phase <> 'round_end' THEN
+      RAISE EXCEPTION 'A rodada atual ainda está em andamento.';
+    END IF;
+    IF p.eliminated THEN
+      RAISE EXCEPTION 'Jogadores eliminados não podem iniciar a próxima rodada.';
+    END IF;
+
+    PERFORM public.pife_deal_round(v_room, g.round_number + 1, g.round_winner_id);
+    UPDATE public.lobbies SET revision = revision + 1 WHERE id = v_room;
+    RETURN v_room;
+  END IF;
+
+  IF g.phase = 'round_end' THEN
+    RAISE EXCEPTION 'Inicie a próxima rodada para continuar.';
+  END IF;
+
+  IF v_action = 'timeout' THEN
+    IF g.updated_at > now() - interval '120 seconds' THEN
+      RAISE EXCEPTION 'O jogador ainda tem tempo para jogar.';
+    END IF;
+    SELECT * INTO x FROM public.lobby_members WHERE lobby_id = v_room AND user_id = g.turn_id;
+    IF g.phase = 'discard' AND cardinality(x.hand) > 0 THEN
+      card := x.hand[cardinality(x.hand)];
+      UPDATE public.lobby_members
+      SET hand = array_remove(hand, card)
+      WHERE lobby_id = v_room AND user_id = g.turn_id;
+      UPDATE public.game_states
+      SET discard = array_append(discard, card)
+      WHERE lobby_id = v_room;
+    END IF;
+    SELECT user_id INTO next_uid
+    FROM public.lobby_members
+    WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated AND user_id <> g.turn_id
+    ORDER BY (seat - x.seat + l.capacity) % l.capacity
+    LIMIT 1;
+    UPDATE public.game_states
+    SET turn_id = next_uid, phase = 'draw', updated_at = now()
+    WHERE lobby_id = v_room;
+    UPDATE public.lobbies SET revision = revision + 1 WHERE id = v_room;
+    RETURN v_room;
+  END IF;
+
+  IF p.eliminated THEN
+    RAISE EXCEPTION 'Você foi eliminado desta partida.';
+  END IF;
+  IF g.turn_id <> p_player_id THEN
+    RAISE EXCEPTION 'Aguarde a sua vez.';
+  END IF;
+
+  IF v_action IN ('draw', 'pickup') THEN
+    IF g.phase <> 'draw' THEN
+      RAISE EXCEPTION 'Você já comprou uma carta.';
+    END IF;
+    IF v_action = 'pickup' THEN
+      IF cardinality(g.discard) = 0 THEN
+        RAISE EXCEPTION 'A lixeira está vazia.';
+      END IF;
+      card := g.discard[cardinality(g.discard)];
+      UPDATE public.game_states
+      SET discard = discard[1:cardinality(discard) - 1]
+      WHERE lobby_id = v_room;
+    ELSE
+      IF cardinality(g.deck) = 0 THEN
+        IF cardinality(g.discard) < 2 THEN
+          RAISE EXCEPTION 'Não há cartas para comprar. Pegue a lixeira.';
+        END IF;
+        SELECT array_agg(v ORDER BY random()) INTO d
+        FROM unnest(g.discard[1:cardinality(g.discard) - 1]) v;
+        g.deck := d;
+        UPDATE public.game_states
+        SET discard = ARRAY[g.discard[cardinality(g.discard)]]
+        WHERE lobby_id = v_room;
+      END IF;
+      card := g.deck[1];
+      UPDATE public.game_states
+      SET deck = g.deck[2:cardinality(g.deck)]
+      WHERE lobby_id = v_room;
+    END IF;
+    UPDATE public.lobby_members
+    SET hand = array_append(hand, card)
+    WHERE lobby_id = v_room AND user_id = p_player_id;
+    UPDATE public.game_states
+    SET phase = 'discard', updated_at = now()
+    WHERE lobby_id = v_room;
+  ELSIF v_action IN ('discard', 'win') THEN
+    IF g.phase <> 'discard' THEN
+      RAISE EXCEPTION 'Compre uma carta primeiro.';
+    END IF;
+    card := (p_payload->>'card')::int;
+    h := p.hand;
+    IF v_action = 'discard' OR l.win_cards = 9 THEN
+      IF card IS NULL OR NOT card = ANY(h) THEN
+        RAISE EXCEPTION 'Selecione uma carta da sua mão.';
+      END IF;
+      h := array_remove(h, card);
+    END IF;
+
+    IF v_action = 'win' THEN
+      IF cardinality(h) <> l.win_cards THEN
+        RAISE EXCEPTION 'Quantidade incorreta de cartas.';
+      END IF;
+      groups := public.winning_groups(h, l.win_cards = 9);
+      IF groups IS NULL THEN
+        RAISE EXCEPTION 'Suas cartas ainda não formam jogos válidos.';
+      END IF;
+
+      UPDATE public.lobby_members
+      SET hand = h
+      WHERE lobby_id = v_room AND user_id = p_player_id;
+
+      UPDATE public.lobby_members
+      SET
+        points = GREATEST(0, points - l.loss_penalty),
+        eliminated = (points - l.loss_penalty <= 0)
+      WHERE lobby_id = v_room
+        AND user_id <> p_player_id
+        AND NOT abandoned
+        AND NOT eliminated;
+
+      SELECT count(*) INTO cnt
+      FROM public.lobby_members
+      WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated;
+
+      IF cnt <= 1 THEN
+        UPDATE public.lobbies SET status = 'finished', revision = revision + 1 WHERE id = v_room;
+        UPDATE public.game_states
+        SET
+          winner_id = p_player_id,
+          round_winner_id = p_player_id,
+          revealed = coalesce(groups, '[]'::jsonb),
+          updated_at = now()
+        WHERE lobby_id = v_room;
+      ELSE
+        UPDATE public.game_states
+        SET
+          round_winner_id = p_player_id,
+          phase = 'round_end',
+          revealed = coalesce(groups, '[]'::jsonb),
+          updated_at = now()
+        WHERE lobby_id = v_room;
+        UPDATE public.lobbies SET revision = revision + 1 WHERE id = v_room;
+      END IF;
+      RETURN v_room;
+    END IF;
+
+    UPDATE public.lobby_members
+    SET hand = h
+    WHERE lobby_id = v_room AND user_id = p_player_id;
+
+    SELECT user_id INTO next_uid
+    FROM public.lobby_members
+    WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated AND user_id <> p_player_id
+    ORDER BY (seat - p.seat + l.capacity) % l.capacity
+    LIMIT 1;
+
+    UPDATE public.game_states
+    SET
+      discard = array_append(discard, card),
+      phase = 'draw',
+      turn_id = next_uid,
+      updated_at = now()
+    WHERE lobby_id = v_room;
+  ELSE
+    RAISE EXCEPTION 'Ação inválida.';
+  END IF;
+
+  UPDATE public.lobbies SET revision = revision + 1 WHERE id = v_room;
+  RETURN v_room;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.pife_room(
+  p_room uuid,
+  p_player_id uuid,
+  p_player_secret uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+STABLE
+AS $$
+DECLARE
+  l public.lobbies;
+  g public.game_states;
+BEGIN
+  IF p_player_id IS NULL OR p_player_secret IS NULL OR NOT EXISTS (
+    SELECT 1
+    FROM public.lobby_members
+    WHERE lobby_id = p_room AND user_id = p_player_id AND player_secret = p_player_secret
+  ) THEN
+    RAISE EXCEPTION 'Entre na sala para visualizar a partida.';
+  END IF;
+
+  SELECT * INTO l FROM public.lobbies WHERE id = p_room;
+  IF l.id IS NULL THEN
+    RAISE EXCEPTION 'Sala não encontrada ou expirada.';
+  END IF;
+  SELECT * INTO g FROM public.game_states WHERE lobby_id = p_room;
+
+  RETURN jsonb_build_object(
+    'lobby', to_jsonb(l),
+    'invite', CASE WHEN l.host_id = p_player_id AND l.private THEN g.invite ELSE NULL END,
+    'deck_count', cardinality(g.deck),
+    'top_discard', g.discard[cardinality(g.discard)],
+    'turn_id', g.turn_id,
+    'phase', g.phase,
+    'round_number', g.round_number,
+    'round_winner_id', g.round_winner_id,
+    'winner_id', g.winner_id,
+    'revealed', g.revealed,
+    'updated_at', g.updated_at,
+    'players', (
+      SELECT coalesce(
+        jsonb_agg(
+          jsonb_build_object(
+            'user_id', user_id,
+            'player_name', player_name,
+            'seat', seat,
+            'points', points,
+            'eliminated', eliminated,
+            'abandoned', abandoned,
+            'card_count', cardinality(hand),
+            'hand', CASE
+              WHEN user_id = p_player_id OR g.phase = 'round_end' OR l.status = 'finished'
+              THEN to_jsonb(hand)
+              ELSE '[]'::jsonb
+            END
+          )
+          ORDER BY seat
+        ),
+        '[]'::jsonb
+      )
+      FROM public.lobby_members
+      WHERE lobby_id = p_room
+    )
+  );
+END;
+$$;
