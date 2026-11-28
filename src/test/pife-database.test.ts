@@ -153,4 +153,50 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     ])) as Array<{ id: string }>;
     expect(rows).toHaveLength(0);
   });
+
+  it("allows starting a 6-player lobby with 2 players and queues mid-match joiners until next match", async () => {
+    const id = await makeRoom(6, 5, 5);
+    const host = players[0];
+    const p2 = players[1];
+    const p3 = players[2];
+    if (!host || !p2 || !p3) throw new Error("Missing players");
+
+    // 2nd player joins 6-seat lobby -> host can start immediately with 2 players
+    await action(p2, "join", id, { player_name: p2.name });
+    await action(host, "start", id);
+
+    // 3rd player joins while match is in progress -> enters queue (waiting_next_match)
+    await action(p3, "join", id, { player_name: p3.name });
+    const mid = await state(p3, id);
+    const p3State = mid.players.find((p) => p.user_id === p3.id);
+    expect(p3State?.waiting_next_match).toBe(true);
+    expect(p3State?.card_count).toBe(0);
+    expect(mid.lobby.player_count).toBe(3);
+
+    // Host wins and finishes the match (p2 loses 5/5 tokens; p3 is NOT penalized while waiting)
+    await sql.query(
+      "UPDATE public.game_states SET turn_id = $1::uuid, phase = 'discard' WHERE lobby_id = $2::uuid",
+      [host.id, id],
+    );
+    await sql.query(
+      "UPDATE public.lobby_members SET hand = ARRAY[0,1,2,16,17,18,32,33,34,50] WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
+      [id, host.id],
+    );
+    await action(host, "win", id, { card: 50 });
+
+    const finished = await state(p3, id);
+    expect(finished.lobby.status).toBe("finished");
+    expect(finished.winner_id).toBe(host.id);
+    expect(finished.players.find((p) => p.user_id === p3.id)?.points).toBe(5);
+    expect(finished.players.find((p) => p.user_id === p3.id)?.waiting_next_match).toBe(true);
+
+    // Start new match -> p3 enters the table alongside host and p2 with 9 cards and 5 tokens
+    await action(host, "new_match", id);
+    const nextMatch = await state(p3, id);
+    expect(nextMatch.lobby.status).toBe("playing");
+    expect(nextMatch.players).toHaveLength(3);
+    expect(nextMatch.players.every((p) => !p.waiting_next_match)).toBe(true);
+    expect(nextMatch.players.map((p) => p.card_count)).toEqual([9, 9, 9]);
+    expect(nextMatch.players.map((p) => p.points)).toEqual([5, 5, 5]);
+  });
 });

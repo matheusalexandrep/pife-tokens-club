@@ -51,6 +51,7 @@ export type Player = {
   hand: number[];
   points: number;
   eliminated?: boolean;
+  waiting_next_match?: boolean;
   abandoned: boolean;
   card_count: number;
 };

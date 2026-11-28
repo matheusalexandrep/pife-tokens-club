@@ -1,6 +1,7 @@
 -- Pife Club — Neon PostgreSQL Schema & Authoritative Game Routines
 -- Sem login (identificação por nome + player_id/player_secret), tokens apenas por partida,
--- capacidade de 2 a 6 jogadores e expiração automática de salas vazias após 1 minuto.
+-- capacidade de 2 a 6 jogadores, início liberado com 2+ jogadores, fila para quem entra
+-- durante partida em andamento e expiração automática de salas vazias após 1 minuto.
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
@@ -30,10 +31,14 @@ CREATE TABLE IF NOT EXISTS public.lobby_members (
   hand integer[] NOT NULL DEFAULT '{}',
   points integer NOT NULL CHECK (points >= 0),
   eliminated boolean NOT NULL DEFAULT false,
+  waiting_next_match boolean NOT NULL DEFAULT false,
   abandoned boolean NOT NULL DEFAULT false,
   PRIMARY KEY (lobby_id, user_id),
   UNIQUE (lobby_id, seat)
 );
+
+ALTER TABLE public.lobby_members
+  ADD COLUMN IF NOT EXISTS waiting_next_match boolean NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS public.game_states (
   lobby_id uuid PRIMARY KEY REFERENCES public.lobbies(id) ON DELETE CASCADE,
@@ -144,12 +149,12 @@ BEGIN
 
   UPDATE public.lobby_members
   SET hand = '{}'
-  WHERE lobby_id = p_room AND (abandoned OR eliminated);
+  WHERE lobby_id = p_room AND (abandoned OR eliminated OR waiting_next_match);
 
   FOR x IN
     SELECT user_id
     FROM public.lobby_members
-    WHERE lobby_id = p_room AND NOT abandoned AND NOT eliminated
+    WHERE lobby_id = p_room AND NOT abandoned AND NOT eliminated AND NOT waiting_next_match
     ORDER BY seat
   LOOP
     UPDATE public.lobby_members
@@ -161,13 +166,17 @@ BEGIN
   IF p_first_turn IS NOT NULL AND EXISTS (
     SELECT 1
     FROM public.lobby_members
-    WHERE lobby_id = p_room AND user_id = p_first_turn AND NOT abandoned AND NOT eliminated
+    WHERE lobby_id = p_room
+      AND user_id = p_first_turn
+      AND NOT abandoned
+      AND NOT eliminated
+      AND NOT waiting_next_match
   ) THEN
     starter := p_first_turn;
   ELSE
     SELECT user_id INTO starter
     FROM public.lobby_members
-    WHERE lobby_id = p_room AND NOT abandoned AND NOT eliminated
+    WHERE lobby_id = p_room AND NOT abandoned AND NOT eliminated AND NOT waiting_next_match
     ORDER BY random()
     LIMIT 1;
   END IF;
@@ -206,6 +215,7 @@ DECLARE
   cnt integer;
   new_count integer;
   next_uid uuid;
+  next_host uuid;
   groups jsonb;
   x record;
   v_name text;
@@ -214,6 +224,7 @@ DECLARE
   v_match_tokens integer;
   v_loss_penalty integer;
   v_win_cards integer;
+  v_waiting boolean;
   v_action text := p_action;
   v_room uuid := p_room;
 BEGIN
@@ -303,8 +314,11 @@ BEGIN
     IF l.private AND l.host_id <> p_player_id AND coalesce(upper(trim(p_payload->>'code')), '') <> coalesce(g.invite, '') THEN
       RAISE EXCEPTION 'Esta sala exige um código de convite.';
     END IF;
-    IF l.status <> 'waiting' OR l.player_count >= l.capacity THEN
-      RAISE EXCEPTION 'A sala está cheia ou já começou.';
+    IF l.status NOT IN ('waiting', 'playing') THEN
+      RAISE EXCEPTION 'Esta partida já foi encerrada.';
+    END IF;
+    IF l.player_count >= l.capacity THEN
+      RAISE EXCEPTION 'A sala está cheia.';
     END IF;
 
     SELECT min(s) INTO cnt
@@ -312,9 +326,14 @@ BEGIN
     WHERE NOT EXISTS (
       SELECT 1 FROM public.lobby_members WHERE lobby_id = v_room AND seat = s
     );
+    IF cnt IS NULL THEN
+      RAISE EXCEPTION 'A sala está cheia.';
+    END IF;
 
-    INSERT INTO public.lobby_members(lobby_id, user_id, player_name, player_secret, seat, points)
-    VALUES (v_room, p_player_id, v_name, p_player_secret, cnt, l.match_tokens);
+    v_waiting := (l.status = 'playing');
+
+    INSERT INTO public.lobby_members(lobby_id, user_id, player_name, player_secret, seat, points, waiting_next_match)
+    VALUES (v_room, p_player_id, v_name, p_player_secret, cnt, l.match_tokens, v_waiting);
 
     UPDATE public.lobbies
     SET
@@ -335,9 +354,13 @@ BEGIN
     IF l.host_id <> p_player_id OR l.status <> 'waiting' THEN
       RAISE EXCEPTION 'Somente o anfitrião pode iniciar.';
     END IF;
-    IF l.player_count <> l.capacity THEN
-      RAISE EXCEPTION 'Aguarde todos os jogadores.';
+    IF l.player_count < 2 THEN
+      RAISE EXCEPTION 'São necessários pelo menos 2 jogadores para iniciar.';
     END IF;
+
+    UPDATE public.lobby_members
+    SET waiting_next_match = false, eliminated = false, points = l.match_tokens
+    WHERE lobby_id = v_room AND NOT abandoned;
 
     PERFORM public.pife_deal_round(v_room, 1, NULL);
     UPDATE public.lobbies
@@ -346,15 +369,84 @@ BEGIN
     RETURN v_room;
   END IF;
 
+  IF v_action = 'new_match' THEN
+    IF l.status <> 'finished' THEN
+      RAISE EXCEPTION 'A partida atual ainda não terminou.';
+    END IF;
+    IF l.host_id IS NOT NULL
+      AND l.host_id <> p_player_id
+      AND EXISTS (
+        SELECT 1 FROM public.lobby_members
+        WHERE lobby_id = v_room AND user_id = l.host_id AND NOT abandoned
+      )
+    THEN
+      RAISE EXCEPTION 'Somente o anfitrião pode iniciar a nova partida.';
+    END IF;
+
+    DELETE FROM public.lobby_members WHERE lobby_id = v_room AND abandoned;
+
+    UPDATE public.lobby_members
+    SET
+      points = l.match_tokens,
+      eliminated = false,
+      waiting_next_match = false,
+      hand = '{}'
+    WHERE lobby_id = v_room;
+
+    SELECT count(*) INTO cnt FROM public.lobby_members WHERE lobby_id = v_room;
+    SELECT user_id INTO next_host
+    FROM public.lobby_members
+    WHERE lobby_id = v_room
+    ORDER BY (user_id = l.host_id) DESC, seat ASC
+    LIMIT 1;
+
+    IF cnt >= 2 THEN
+      PERFORM public.pife_deal_round(v_room, 1, NULL);
+      UPDATE public.game_states SET winner_id = NULL WHERE lobby_id = v_room;
+      UPDATE public.lobbies
+      SET
+        status = 'playing',
+        player_count = cnt,
+        host_id = next_host,
+        empty_since = NULL,
+        revision = revision + 1
+      WHERE id = v_room;
+    ELSE
+      UPDATE public.game_states
+      SET
+        deck = '{}',
+        discard = '{}',
+        turn_id = NULL,
+        phase = 'draw',
+        round_number = 1,
+        round_winner_id = NULL,
+        winner_id = NULL,
+        revealed = '[]'::jsonb,
+        updated_at = now()
+      WHERE lobby_id = v_room;
+      UPDATE public.lobbies
+      SET
+        status = 'waiting',
+        player_count = cnt,
+        host_id = next_host,
+        empty_since = CASE WHEN cnt = 0 THEN now() ELSE NULL END,
+        revision = revision + 1
+      WHERE id = v_room;
+    END IF;
+    RETURN v_room;
+  END IF;
+
   IF v_action = 'leave' THEN
-    IF l.status = 'waiting' THEN
+    IF l.status IN ('waiting', 'finished') OR p.waiting_next_match THEN
       DELETE FROM public.lobby_members WHERE lobby_id = v_room AND user_id = p_player_id;
       SELECT user_id INTO next_uid
       FROM public.lobby_members
-      WHERE lobby_id = v_room
+      WHERE lobby_id = v_room AND NOT abandoned
       ORDER BY seat
       LIMIT 1;
-      new_count := GREATEST(0, l.player_count - 1);
+      SELECT count(*) INTO new_count
+      FROM public.lobby_members
+      WHERE lobby_id = v_room AND NOT abandoned;
       UPDATE public.lobbies
       SET
         player_count = new_count,
@@ -369,12 +461,12 @@ BEGIN
 
       SELECT count(*) INTO cnt
       FROM public.lobby_members
-      WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated;
+      WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated AND NOT waiting_next_match;
 
       IF cnt <= 1 THEN
         SELECT user_id INTO next_uid
         FROM public.lobby_members
-        WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated
+        WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated AND NOT waiting_next_match
         ORDER BY seat
         LIMIT 1;
         UPDATE public.lobbies SET status = 'finished', revision = revision + 1 WHERE id = v_room;
@@ -385,7 +477,7 @@ BEGIN
         IF g.turn_id = p_player_id AND g.phase <> 'round_end' THEN
           SELECT user_id INTO next_uid
           FROM public.lobby_members
-          WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated
+          WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated AND NOT waiting_next_match
           ORDER BY (seat - p.seat + l.capacity) % l.capacity
           LIMIT 1;
           UPDATE public.game_states
@@ -400,6 +492,10 @@ BEGIN
 
   IF l.status <> 'playing' THEN
     RAISE EXCEPTION 'A partida não está em andamento.';
+  END IF;
+
+  IF p.waiting_next_match THEN
+    RAISE EXCEPTION 'Aguarde a partida atual terminar para entrar na mesa.';
   END IF;
 
   IF v_action = 'next_round' THEN
@@ -435,7 +531,11 @@ BEGIN
     END IF;
     SELECT user_id INTO next_uid
     FROM public.lobby_members
-    WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated AND user_id <> g.turn_id
+    WHERE lobby_id = v_room
+      AND NOT abandoned
+      AND NOT eliminated
+      AND NOT waiting_next_match
+      AND user_id <> g.turn_id
     ORDER BY (seat - x.seat + l.capacity) % l.capacity
     LIMIT 1;
     UPDATE public.game_states
@@ -520,11 +620,12 @@ BEGIN
       WHERE lobby_id = v_room
         AND user_id <> p_player_id
         AND NOT abandoned
-        AND NOT eliminated;
+        AND NOT eliminated
+        AND NOT waiting_next_match;
 
       SELECT count(*) INTO cnt
       FROM public.lobby_members
-      WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated;
+      WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated AND NOT waiting_next_match;
 
       IF cnt <= 1 THEN
         UPDATE public.lobbies SET status = 'finished', revision = revision + 1 WHERE id = v_room;
@@ -554,7 +655,11 @@ BEGIN
 
     SELECT user_id INTO next_uid
     FROM public.lobby_members
-    WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated AND user_id <> p_player_id
+    WHERE lobby_id = v_room
+      AND NOT abandoned
+      AND NOT eliminated
+      AND NOT waiting_next_match
+      AND user_id <> p_player_id
     ORDER BY (seat - p.seat + l.capacity) % l.capacity
     LIMIT 1;
 
@@ -622,6 +727,7 @@ BEGIN
             'seat', seat,
             'points', points,
             'eliminated', eliminated,
+            'waiting_next_match', waiting_next_match,
             'abandoned', abandoned,
             'card_count', cardinality(hand),
             'hand', CASE

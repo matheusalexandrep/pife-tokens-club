@@ -394,11 +394,21 @@ function Index() {
                     </div>
                     <Button
                       className="room-join"
-                      variant={r.status === "playing" ? "secondary" : "outline"}
+                      variant={
+                        r.status === "playing" && r.player_count >= r.capacity
+                          ? "secondary"
+                          : "outline"
+                      }
                       disabled={busy === r.id}
                       onClick={() => joinRoom(r.id)}
                     >
-                      {busy === r.id ? "Entrando…" : r.status === "playing" ? "Voltar" : "Entrar"}
+                      {busy === r.id
+                        ? "Entrando…"
+                        : r.status === "playing"
+                          ? r.player_count < r.capacity
+                            ? "Entrar na fila"
+                            : "Voltar"
+                          : "Entrar"}
                       <ArrowRight size={14} />
                     </Button>
                   </div>

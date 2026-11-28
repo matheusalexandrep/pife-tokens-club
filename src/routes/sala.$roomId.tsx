@@ -95,9 +95,22 @@ function GameRoom() {
   const [emptySeconds, setEmptySeconds] = useState<number | null>(null);
 
   const own = room?.players.find((p) => p.user_id === player?.id);
-  const ownEliminated = Boolean(own?.eliminated || (own && own.points <= 0));
+  const ownWaiting = Boolean(own?.waiting_next_match);
+  const ownEliminated = Boolean(!ownWaiting && (own?.eliminated || (own && own.points <= 0)));
   const myTurn = room?.turn_id === player?.id;
   const isHost = room?.lobby.host_id === player?.id;
+  const hostStillActive = Boolean(
+    room?.players.some((p) => p.user_id === room.lobby.host_id && !p.abandoned),
+  );
+  const canStartNewMatch = Boolean(
+    room &&
+    room.lobby.status === "finished" &&
+    !own?.abandoned &&
+    (isHost || !hostStillActive) &&
+    room.players.filter((p) => !p.abandoned).length >= 2,
+  );
+  const waitingNextMatchCount =
+    room?.players.filter((p) => p.waiting_next_match && !p.abandoned).length ?? 0;
   const matchTokens = room ? lobbyMatchTokens(room.lobby) : 10;
   const lossPenalty = room ? lobbyLossPenalty(room.lobby) : 1;
   const roundNumber = room?.round_number ?? 1;
@@ -170,7 +183,16 @@ function GameRoom() {
 
   async function action(
     name:
-      "start" | "draw" | "pickup" | "discard" | "win" | "next_round" | "leave" | "timeout" | "join",
+      | "start"
+      | "draw"
+      | "pickup"
+      | "discard"
+      | "win"
+      | "next_round"
+      | "new_match"
+      | "leave"
+      | "timeout"
+      | "join",
     playerNameOverride?: string,
   ) {
     if (!player) return;
@@ -231,7 +253,8 @@ function GameRoom() {
     room?.phase === "draw" &&
     room?.lobby.status === "playing" &&
     !own?.abandoned &&
-    !ownEliminated;
+    !ownEliminated &&
+    !ownWaiting;
 
   const isRoundEnd = room?.lobby.status === "playing" && room.phase === "round_end";
 
@@ -384,22 +407,26 @@ function GameRoom() {
                 )}
                 <div className="space-y-6 mt-8">
                   {room.players.map((p) => {
-                    const eliminated = Boolean(p.eliminated || p.points <= 0);
+                    const waiting = Boolean(p.waiting_next_match);
+                    const eliminated = Boolean(!waiting && (p.eliminated || p.points <= 0));
                     return (
                       <section key={p.user_id}>
                         <h3 className="text-xs text-muted-foreground text-center mb-3">
                           <strong className="text-foreground">
                             {playerDisplayName(p)}
                             {p.user_id === player?.id ? " (Você)" : ""}
-                          </strong>{" "}
-                          · {tokenFormat(p.points)} tokens
-                          {p.user_id === room.winner_id
-                            ? " · Campeão"
-                            : p.abandoned
-                              ? " · Saiu"
-                              : eliminated
-                                ? " · Eliminado"
-                                : ""}
+                          </strong>
+                          {waiting
+                            ? " · Pronto para entrar na próxima partida"
+                            : ` · ${tokenFormat(p.points)} tokens${
+                                p.user_id === room.winner_id
+                                  ? " · Campeão"
+                                  : p.abandoned
+                                    ? " · Saiu"
+                                    : eliminated
+                                      ? " · Eliminado"
+                                      : ""
+                              }`}
                         </h3>
                         {p.hand.length > 0 && (
                           <div className="hand">
@@ -412,12 +439,27 @@ function GameRoom() {
                     );
                   })}
                 </div>
-                <div className="text-center mt-7">
-                  <Button onClick={() => navigate({ to: "/" })}>
+                <div className="flex flex-wrap justify-center gap-3 mt-7">
+                  {canStartNewMatch && (
+                    <Button disabled={busy} onClick={() => action("new_match")}>
+                      <RotateCw size={15} />
+                      {busy ? "Preparando…" : "Iniciar nova partida"}
+                    </Button>
+                  )}
+                  <Button variant="outline" onClick={() => navigate({ to: "/" })}>
                     Voltar ao salão
                     <ArrowLeft />
                   </Button>
                 </div>
+                {!canStartNewMatch &&
+                  !own?.abandoned &&
+                  room.players.filter((p) => !p.abandoned).length >= 2 && (
+                    <p className="text-xs text-muted-foreground text-center mt-3">
+                      {waitingNextMatchCount > 0
+                        ? "Aguardando o anfitrião iniciar a próxima partida com quem estava na fila…"
+                        : "Aguardando o anfitrião iniciar uma nova partida…"}
+                    </p>
+                  )}
               </>
             ) : isRoundEnd ? (
               <>
@@ -448,11 +490,12 @@ function GameRoom() {
 
                 <div className="opponents my-6">
                   {room.players.map((p) => {
-                    const eliminated = Boolean(p.eliminated || p.points <= 0);
+                    const waiting = Boolean(p.waiting_next_match);
+                    const eliminated = Boolean(!waiting && (p.eliminated || p.points <= 0));
                     const isWinner = p.user_id === room.round_winner_id;
                     return (
                       <div
-                        className={`player-slot ${isWinner ? "current" : ""} ${eliminated || p.abandoned ? "opacity-50" : ""}`}
+                        className={`player-slot ${isWinner ? "current" : ""} ${eliminated || p.abandoned || waiting ? "opacity-60" : ""}`}
                         key={p.user_id}
                       >
                         <span className="avatar">{playerInitials(playerDisplayName(p))}</span>
@@ -461,14 +504,17 @@ function GameRoom() {
                           {p.user_id === player?.id ? " (Você)" : ""}
                         </p>
                         <small>
-                          {tokenFormat(p.points)} tokens
-                          {isWinner
-                            ? " · Bateu"
-                            : p.abandoned
-                              ? " · Saiu"
-                              : eliminated
-                                ? " · Eliminado"
-                                : ` · -${tokenFormat(lossPenalty)}`}
+                          {waiting
+                            ? "Na fila · próxima partida"
+                            : `${tokenFormat(p.points)} tokens${
+                                isWinner
+                                  ? " · Bateu"
+                                  : p.abandoned
+                                    ? " · Saiu"
+                                    : eliminated
+                                      ? " · Eliminado"
+                                      : ` · -${tokenFormat(lossPenalty)}`
+                              }`}
                         </small>
                       </div>
                     );
@@ -476,14 +522,16 @@ function GameRoom() {
                 </div>
 
                 <div className="text-center mt-6">
-                  {!own?.abandoned && !ownEliminated ? (
+                  {!own?.abandoned && !ownEliminated && !ownWaiting ? (
                     <Button disabled={busy} onClick={() => action("next_round")}>
                       <RotateCw size={15} />
                       {busy ? "Distribuindo…" : `Iniciar rodada ${roundNumber + 1}`}
                     </Button>
                   ) : (
                     <p className="text-xs text-muted-foreground">
-                      Aguardando os jogadores ativos iniciarem a próxima rodada…
+                      {ownWaiting
+                        ? "Você está na fila e entrará na mesa quando esta partida terminar."
+                        : "Aguardando os jogadores ativos iniciarem a próxima rodada…"}
                     </p>
                   )}
                 </div>
@@ -494,11 +542,12 @@ function GameRoom() {
                   <div className="opponents">
                     {Array.from({ length: room.lobby.capacity }, (_, seat) => {
                       const p = room.players.find((x) => x.seat === seat);
-                      const eliminated = Boolean(p && (p.eliminated || p.points <= 0));
+                      const waiting = Boolean(p?.waiting_next_match);
+                      const eliminated = Boolean(p && !waiting && (p.eliminated || p.points <= 0));
                       const displayName = p ? playerDisplayName(p) : "Lugar livre";
                       return (
                         <div
-                          className={`player-slot ${p?.user_id === room.turn_id ? "current" : ""} ${p && (eliminated || p.abandoned) ? "opacity-50" : ""}`}
+                          className={`player-slot ${p?.user_id === room.turn_id ? "current" : ""} ${p && (eliminated || p.abandoned || waiting) ? "opacity-60" : ""}`}
                           key={seat}
                         >
                           <span className="avatar">
@@ -513,14 +562,20 @@ function GameRoom() {
                           </p>
                           <small>
                             {p
-                              ? `${tokenFormat(p.points)} tokens${
-                                  p.abandoned ? " · Saiu" : eliminated ? " · Eliminado" : ""
-                                }`
+                              ? waiting
+                                ? "Na fila · próxima partida"
+                                : `${tokenFormat(p.points)} tokens${
+                                    p.abandoned ? " · Saiu" : eliminated ? " · Eliminado" : ""
+                                  }`
                               : "Aguardando…"}
                           </small>
-                          {p && room.lobby.status === "playing" && !eliminated && !p.abandoned && (
-                            <p className="text-muted-foreground">{p.card_count} cartas</p>
-                          )}
+                          {p &&
+                            room.lobby.status === "playing" &&
+                            !eliminated &&
+                            !p.abandoned &&
+                            !waiting && (
+                              <p className="text-muted-foreground">{p.card_count} cartas</p>
+                            )}
                         </div>
                       );
                     })}
@@ -540,16 +595,25 @@ function GameRoom() {
                         </p>
                       )}
                       {isHost ? (
-                        <Button
-                          className="mt-6"
-                          disabled={busy || room.lobby.player_count !== room.lobby.capacity}
-                          onClick={() => action("start")}
-                        >
-                          {room.lobby.player_count !== room.lobby.capacity
-                            ? "Aguardando jogadores"
-                            : "Iniciar partida"}
-                          <ArrowRightIcon />
-                        </Button>
+                        <>
+                          <Button
+                            className="mt-6"
+                            disabled={busy || room.lobby.player_count < 2}
+                            onClick={() => action("start")}
+                          >
+                            {room.lobby.player_count < 2
+                              ? "Aguardando pelo menos 2 jogadores"
+                              : "Iniciar partida"}
+                            <ArrowRightIcon />
+                          </Button>
+                          {room.lobby.player_count >= 2 &&
+                            room.lobby.player_count < room.lobby.capacity && (
+                              <p className="mt-3 text-xs text-muted-foreground">
+                                Você já pode iniciar agora — quem entrar depois aguarda a partida
+                                terminar para entrar na mesa.
+                              </p>
+                            )}
+                        </>
                       ) : (
                         <p className="mt-6">O anfitrião vai iniciar a rodada.</p>
                       )}
@@ -596,19 +660,21 @@ function GameRoom() {
                     <div className="turn-label">
                       {own?.abandoned
                         ? "Você saiu desta partida."
-                        : ownEliminated
-                          ? "Você ficou sem tokens e foi eliminado desta partida."
-                          : myTurn
-                            ? room.phase === "draw"
-                              ? "Sua vez. Compre uma carta."
-                              : "Sua vez. Selecione uma carta para descartar ou bater."
-                            : `A vez é de ${findName(room.turn_id)}.`}
+                        : ownWaiting
+                          ? "Partida em andamento · Você está na fila e entrará na mesa assim que esta partida terminar."
+                          : ownEliminated
+                            ? "Você ficou sem tokens e foi eliminado desta partida."
+                            : myTurn
+                              ? room.phase === "draw"
+                                ? "Sua vez. Compre uma carta."
+                                : "Sua vez. Selecione uma carta para descartar ou bater."
+                              : `A vez é de ${findName(room.turn_id)}.`}
                       <span className="text-muted-foreground ml-3">
                         <Clock size={12} className="inline mr-1" />
                         {seconds}s
                       </span>
                     </div>
-                    {!ownEliminated && (
+                    {!ownEliminated && !ownWaiting && (
                       <>
                         <div className="hand" aria-label="Suas cartas">
                           {hand.map((c) => (
@@ -679,7 +745,7 @@ function GameRoom() {
                         </div>
                       </>
                     )}
-                    {seconds === 0 && !own?.abandoned && !ownEliminated && (
+                    {seconds === 0 && !own?.abandoned && !ownEliminated && !ownWaiting && (
                       <div className="text-center mt-4">
                         <Button variant="outline" disabled={busy} onClick={() => action("timeout")}>
                           Passar turno por inatividade
@@ -699,11 +765,13 @@ function GameRoom() {
           <DialogHeader>
             <DialogTitle>Sair da sala?</DialogTitle>
             <DialogDescription>
-              {room?.lobby.status === "playing"
-                ? "Ao sair agora, você abandona a partida em andamento."
-                : room && room.lobby.player_count <= 1
-                  ? "Se todos saírem, a sala ficará vazia e sumirá automaticamente em 1 minuto."
-                  : "Você pode voltar ao salão e escolher outra mesa."}
+              {ownWaiting
+                ? "Você sairá da fila de espera para a próxima partida."
+                : room?.lobby.status === "playing"
+                  ? "Ao sair agora, você abandona a partida em andamento."
+                  : room && room.lobby.player_count <= 1
+                    ? "Se todos saírem, a sala ficará vazia e sumirá automaticamente em 1 minuto."
+                    : "Você pode voltar ao salão e escolher outra mesa."}
             </DialogDescription>
           </DialogHeader>
           <div className="flex gap-3 justify-end">
