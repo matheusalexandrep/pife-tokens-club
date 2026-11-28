@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { queryOptions, useSuspenseQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import {
   Plus,
   ArrowRight,
@@ -15,29 +15,35 @@ import {
   ShieldCheck,
   Search,
   Lock,
+  UserRound,
+  Check,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { AppShell, usePlayerData } from "@/components/pife/app-shell";
-import { useAccount } from "@/components/pife/auth-context";
-import { AuthDialog } from "@/components/pife/auth-dialog";
+import { Input } from "@/components/ui/input";
+import { AppShell } from "@/components/pife/app-shell";
+import { usePlayer } from "@/components/pife/player-context";
+import { NameDialog } from "@/components/pife/name-dialog";
 import { LobbyDialog } from "@/components/pife/lobby-dialogs";
 import { useLobbyUpdates } from "@/components/pife/realtime";
 import { publicLobbies, gameAction } from "@/lib/pife/game.functions";
-import { tokenFormat } from "@/lib/pife/types";
+import { lobbyLossPenalty, lobbyMatchTokens, tokenFormat } from "@/lib/pife/types";
 import tableAsset from "@/assets/pife-table.asset.json";
 import { toast } from "sonner";
+
 const lobbiesQuery = queryOptions({
   queryKey: ["lobbies"],
   queryFn: () => publicLobbies(),
   staleTime: 10000,
 });
+
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
       { title: "Pife Club — Salão de jogos" },
       {
         name: "description",
-        content: "Escolha sua mesa de Pife, crie uma sala com amigos e jogue com tokens virtuais.",
+        content:
+          "Escolha sua mesa de Pife, informe seu nome e jogue com tokens definidos por partida.",
       },
       { property: "og:title", content: "Pife Club — Salão de jogos" },
       {
@@ -51,41 +57,52 @@ export const Route = createFileRoute("/")({
   loader: ({ context }) => context.queryClient.ensureQueryData(lobbiesQuery),
   component: Index,
 });
+
+type PendingAction = { type: "create" | "invite" } | { type: "join"; roomId: string } | null;
+
 function Index() {
   useLobbyUpdates();
-  const { data: publicRooms } = useSuspenseQuery(lobbiesQuery),
-    { data: account } = usePlayerData(),
-    { user } = useAccount();
-  const [auth, setAuth] = useState(false),
-    [dialog, setDialog] = useState<"create" | "invite" | null>(null),
-    [tab, setTab] = useState("all"),
-    [entry, setEntry] = useState("all"),
-    [capacity, setCapacity] = useState("all"),
-    [busy, setBusy] = useState<string | null>(null);
-  const act = useServerFn(gameAction),
-    navigate = useNavigate(),
-    query = useQueryClient();
-  const rooms = (account?.rooms ?? publicRooms).filter(
+  const { data: publicRooms } = useSuspenseQuery(lobbiesQuery);
+  const { player, hasName, setName } = usePlayer();
+  const [nameInput, setNameInput] = useState("");
+  const [nameDialogOpen, setNameDialogOpen] = useState(false);
+  const [pendingAction, setPendingAction] = useState<PendingAction>(null);
+  const [dialog, setDialog] = useState<"create" | "invite" | null>(null);
+  const [tab, setTab] = useState("all");
+  const [winRule, setWinRule] = useState("all");
+  const [capacity, setCapacity] = useState("all");
+  const [busy, setBusy] = useState<string | null>(null);
+  const act = useServerFn(gameAction);
+  const navigate = useNavigate();
+  const query = useQueryClient();
+
+  const rooms = publicRooms.filter(
     (r) =>
-      (tab !== "free" || r.entry === 0) &&
+      (tab !== "public" || !r.private) &&
       (tab !== "private" || r.private) &&
-      (entry === "all" ||
-        (entry === "0"
-          ? r.entry === 0
-          : entry === "100"
-            ? r.entry > 0 && r.entry <= 100
-            : r.entry > 100)) &&
+      (winRule === "all" || r.win_cards === Number(winRule)) &&
       (capacity === "all" || r.capacity === Number(capacity)),
   );
-  async function join(id: string) {
-    if (!user) {
-      setAuth(true);
+
+  async function joinRoom(id: string, playerNameOverride?: string) {
+    const activeName = (playerNameOverride ?? player?.name ?? "").trim();
+    if (!player || activeName.length < 2) {
+      setPendingAction({ type: "join", roomId: id });
+      setNameDialogOpen(true);
       return;
     }
     setBusy(id);
     try {
-      await act({ data: { action: "join", room: id } });
-      await query.invalidateQueries({ queryKey: ["account"] });
+      await act({
+        data: {
+          action: "join",
+          room: id,
+          player_id: player.id,
+          player_secret: player.secret,
+          payload: { player_name: activeName },
+        },
+      });
+      await query.invalidateQueries({ queryKey: ["lobbies"] });
       await navigate({ to: "/sala/$roomId", params: { roomId: id } });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Não foi possível entrar.");
@@ -93,10 +110,39 @@ function Index() {
       setBusy(null);
     }
   }
-  function open(mode: "create" | "invite") {
-    if (!user) setAuth(true);
-    else setDialog(mode);
+
+  function openLobbyDialog(mode: "create" | "invite") {
+    if (!hasName) {
+      setPendingAction({ type: mode });
+      setNameDialogOpen(true);
+      return;
+    }
+    setDialog(mode);
   }
+
+  function handleInlineNameSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const clean = nameInput.trim();
+    if (clean.length < 2) {
+      toast.error("Digite um nome com pelo menos 2 caracteres.");
+      return;
+    }
+    setName(clean);
+    setNameInput("");
+    toast.success(`Pronto para jogar, ${clean}!`);
+  }
+
+  function handleNameSaved(savedName: string) {
+    const next = pendingAction;
+    setPendingAction(null);
+    if (!next) return;
+    if (next.type === "join") {
+      void joinRoom(next.roomId, savedName);
+    } else {
+      setDialog(next.type);
+    }
+  }
+
   return (
     <AppShell>
       <section className="hero-band">
@@ -111,14 +157,51 @@ function Index() {
             Pife Club.
             <br />A mesa está aberta.
           </h1>
-          <p>Um bom jogo fica ainda melhor em boa companhia. Escolha sua mesa e entre na rodada.</p>
-          <Button onClick={() => open("create")} className="h-10">
-            <Plus size={16} />
-            Criar minha sala
-          </Button>
+          <p>
+            Sem cadastro e sem senha. Coloque seu nome, escolha os tokens da partida e comece a
+            rodada.
+          </p>
+          {!hasName ? (
+            <form onSubmit={handleInlineNameSubmit} className="flex flex-wrap gap-2 max-w-sm mb-4">
+              <Input
+                value={nameInput}
+                onChange={(e) => setNameInput(e.target.value)}
+                minLength={2}
+                maxLength={24}
+                placeholder="Digite seu nome para jogar"
+                aria-label="Seu nome"
+                className="flex-1 min-w-[180px] bg-card/90"
+                required
+              />
+              <Button type="submit" variant="secondary" className="h-10">
+                <Check size={15} />
+                Confirmar
+              </Button>
+            </form>
+          ) : (
+            <div className="flex items-center gap-2 text-xs text-muted-foreground mb-4">
+              <UserRound size={14} className="text-primary" />
+              <span>
+                Jogando como <strong className="text-foreground">{player?.name}</strong>
+              </span>
+              <button
+                type="button"
+                className="text-primary underline underline-offset-4 ml-1"
+                onClick={() => setNameDialogOpen(true)}
+              >
+                alterar
+              </button>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => openLobbyDialog("create")} className="h-10">
+              <Plus size={16} />
+              Criar minha sala
+            </Button>
+          </div>
           <div className="hero-meta">
             <ShieldCheck size={13} />
-            100% diversão. Tokens sempre virtuais.
+            Sem login · Tokens definidos por partida.
           </div>
         </div>
       </section>
@@ -131,7 +214,11 @@ function Index() {
             </div>
             <p>Uma nova rodada, novos encontros.</p>
           </div>
-          <Button variant="outline" className="create-button h-10" onClick={() => open("invite")}>
+          <Button
+            variant="outline"
+            className="create-button h-10"
+            onClick={() => openLobbyDialog("invite")}
+          >
             <KeyRound size={15} />
             Tenho um convite
           </Button>
@@ -140,7 +227,7 @@ function Index() {
           <div className="segment">
             {[
               { id: "all", label: "Todas as salas" },
-              { id: "free", label: "Gratuitas" },
+              { id: "public", label: "Públicas" },
               { id: "private", label: "Privadas" },
             ].map((t) => (
               <Button
@@ -157,14 +244,13 @@ function Index() {
           <div className="filter-selects flex items-center gap-2">
             <SlidersHorizontal size={15} className="text-muted-foreground hidden sm:block" />
             <select
-              aria-label="Filtrar por entrada"
-              value={entry}
-              onChange={(e) => setEntry(e.target.value)}
+              aria-label="Filtrar por regra de vitória"
+              value={winRule}
+              onChange={(e) => setWinRule(e.target.value)}
             >
-              <option value="all">Todas as entradas</option>
-              <option value="0">Sem entrada</option>
-              <option value="100">Até 100 tokens</option>
-              <option value="high">Acima de 100</option>
+              <option value="all">Todas as regras</option>
+              <option value="9">Bater com 9 cartas</option>
+              <option value="10">Bater com 10 cartas</option>
             </select>
             <select
               aria-label="Filtrar por jogadores"
@@ -182,6 +268,8 @@ function Index() {
           <div className="rooms-grid">
             {rooms.map((r, i) => {
               const Icon = [Spade, Club, Diamond][i % 3] ?? Spade;
+              const matchTokens = lobbyMatchTokens(r);
+              const lossPenalty = lobbyLossPenalty(r);
               return (
                 <article className="room-card" key={r.id}>
                   <div className="room-card-top">
@@ -202,27 +290,16 @@ function Index() {
                   </p>
                   <div className="room-money">
                     <div>
-                      <small>ENTRADA</small>
+                      <small>TOKENS DA PARTIDA</small>
                       <strong>
-                        {r.entry === 0 ? (
-                          <span className="text-primary">Gratuita</span>
-                        ) : (
-                          <>
-                            <Coins />
-                            {tokenFormat(r.entry)}
-                            <span className="text-xs text-muted-foreground font-normal">
-                              tokens
-                            </span>
-                          </>
-                        )}
+                        <Coins />
+                        {tokenFormat(matchTokens)}
+                        <span className="text-xs text-muted-foreground font-normal">tokens</span>
                       </strong>
                     </div>
                     <div>
-                      <small>PRÊMIO TOTAL</small>
-                      <strong className="text-gold">
-                        <Coins />
-                        {tokenFormat(r.entry * r.capacity)}
-                      </strong>
+                      <small>POR VITÓRIA</small>
+                      <strong className="text-gold">-{tokenFormat(lossPenalty)}</strong>
                     </div>
                   </div>
                   <div className="room-card-bottom">
@@ -242,7 +319,7 @@ function Index() {
                       className="room-join"
                       variant={r.status === "playing" ? "secondary" : "outline"}
                       disabled={busy === r.id}
-                      onClick={() => join(r.id)}
+                      onClick={() => joinRoom(r.id)}
                     >
                       {busy === r.id ? "Entrando…" : r.status === "playing" ? "Voltar" : "Entrar"}
                       <ArrowRight size={14} />
@@ -258,7 +335,7 @@ function Index() {
             <h3 className="text-foreground mb-2">Nenhuma mesa por aqui</h3>
             <p>Escolha outros filtros ou crie a sua sala.</p>
             {tab === "private" && (
-              <Button className="mt-5" variant="outline" onClick={() => open("invite")}>
+              <Button className="mt-5" variant="outline" onClick={() => openLobbyDialog("invite")}>
                 <KeyRound />
                 Inserir convite
               </Button>
@@ -269,11 +346,19 @@ function Index() {
       <footer className="bottom-note">
         <span className="flex gap-2 items-center">
           <ShieldCheck size={13} />
-          Os tokens não podem ser comprados ou convertidos em dinheiro.
+          Os tokens valem apenas dentro de cada partida.
         </span>
         <span>2 baralhos · Sem curingas · Boas partidas</span>
       </footer>
-      <AuthDialog open={auth} onOpenChange={setAuth} />
+      <NameDialog
+        open={nameDialogOpen}
+        onOpenChange={(v) => {
+          setNameDialogOpen(v);
+          if (!v) setPendingAction(null);
+        }}
+        onSaved={handleNameSaved}
+        submitLabel={pendingAction ? "Continuar" : "Salvar nome"}
+      />
       <LobbyDialog mode={dialog} onClose={() => setDialog(null)} />
     </AppShell>
   );

@@ -1,33 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { Link, useLocation } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
-import { useServerFn } from "@tanstack/react-start";
-import {
-  LayoutGrid,
-  Trophy,
-  History,
-  BookOpen,
-  Coins,
-  ArrowUpRight,
-  LogOut,
-  ShieldCheck,
-} from "lucide-react";
+import { LayoutGrid, BookOpen, ArrowUpRight, ShieldCheck, UserRound, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { AuthDialog } from "./auth-dialog";
-import { useAccount } from "./auth-context";
-import { myAccount } from "@/lib/pife/game.functions";
-import { supabase } from "@/integrations/supabase/client";
-import { tokenFormat, playerName } from "@/lib/pife/types";
-export function usePlayerData() {
-  const { user } = useAccount();
-  const get = useServerFn(myAccount);
-  return useQuery({
-    queryKey: ["account", user?.id],
-    queryFn: () => get(),
-    enabled: !!user,
-    staleTime: 10000,
-  });
-}
+import { NameDialog } from "./name-dialog";
+import { usePlayer } from "./player-context";
+import { playerInitials } from "@/lib/pife/types";
+
 export function AppShell({
   children,
   title = "Salão de jogos",
@@ -35,16 +13,14 @@ export function AppShell({
   children: ReactNode;
   title?: string;
 }) {
-  const { user } = useAccount(),
-    { data } = usePlayerData();
-  const [auth, setAuth] = useState(false);
+  const { player, hasName } = usePlayer();
+  const [nameDialogOpen, setNameDialogOpen] = useState(false);
   const path = useLocation({ select: (l) => l.pathname });
   const links = [
     { to: "/" as const, label: "Salão de jogos", icon: LayoutGrid },
-    { to: "/ranking" as const, label: "Ranking", icon: Trophy },
-    { to: "/historico" as const, label: "Meu histórico", icon: History },
     { to: "/regras" as const, label: "Como jogar", icon: BookOpen },
   ];
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -66,11 +42,11 @@ export function AppShell({
         <div className="sidebar-bottom">
           <div className="sidebar-note">
             <ShieldCheck size={22} className="text-primary" />
-            <h3 className="text-xs font-semibold mt-3">A diversão é o que vale.</h3>
+            <h3 className="text-xs font-semibold mt-3">Sem login. Só jogar.</h3>
             <p>
-              Tokens 100% virtuais.
+              Escolha seu nome, crie a mesa e defina os tokens da partida.
               <br />
-              Sem apostas em dinheiro real.
+              100% diversão.
             </p>
             <Link to="/regras" className="flex items-center gap-2 text-xs text-primary mt-3">
               Conheça as regras
@@ -97,37 +73,28 @@ export function AppShell({
               <span className="status-dot" />
               Clube online
             </span>
-            <div className="wallet-chip">
-              <Coins size={16} />
-              <strong>{data ? tokenFormat(data.balance) : "—"}</strong>
-              <span className="text-muted-foreground">tokens</span>
-            </div>
-            {user ? (
-              <>
-                <span className="avatar hidden sm:flex" title={playerName(user.id)}>
-                  {user.id.slice(0, 2).toUpperCase()}
-                </span>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  title="Sair da conta"
-                  aria-label="Sair da conta"
-                  onClick={() => supabase.auth.signOut()}
-                >
-                  <LogOut />
-                </Button>
-              </>
+            {hasName && player ? (
+              <Button
+                variant="outline"
+                className="h-10 gap-2.5 pl-2 pr-3"
+                onClick={() => setNameDialogOpen(true)}
+                title="Alterar seu nome"
+              >
+                <span className="avatar !w-7 !h-7 !text-[11px]">{playerInitials(player.name)}</span>
+                <span className="max-w-[130px] truncate text-xs font-medium">{player.name}</span>
+                <Pencil size={13} className="text-muted-foreground" />
+              </Button>
             ) : (
-              <Button variant="outline" onClick={() => setAuth(true)}>
-                Entrar
-                <ArrowUpRight />
+              <Button variant="outline" onClick={() => setNameDialogOpen(true)}>
+                <UserRound size={15} />
+                Colocar nome
               </Button>
             )}
           </div>
         </header>
         <div className="content">{children}</div>
       </main>
-      <AuthDialog open={auth} onOpenChange={setAuth} />
+      <NameDialog open={nameDialogOpen} onOpenChange={setNameDialogOpen} />
     </div>
   );
 }

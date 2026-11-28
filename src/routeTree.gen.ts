@@ -10,10 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as HistoricoRouteImport } from './routes/historico'
-import { Route as RankingRouteImport } from './routes/ranking'
 import { Route as RegrasRouteImport } from './routes/regras'
-import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SalaRoomIdRouteImport } from './routes/sala.$roomId'
 
 const IndexRoute = IndexRouteImport.update({
@@ -21,24 +18,9 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const HistoricoRoute = HistoricoRouteImport.update({
-  id: '/historico',
-  path: '/historico',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const RankingRoute = RankingRouteImport.update({
-  id: '/ranking',
-  path: '/ranking',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const RegrasRoute = RegrasRouteImport.update({
   id: '/regras',
   path: '/regras',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ResetPasswordRoute = ResetPasswordRouteImport.update({
-  id: '/reset-password',
-  path: '/reset-password',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SalaRoomIdRoute = SalaRoomIdRouteImport.update({
@@ -49,62 +31,31 @@ const SalaRoomIdRoute = SalaRoomIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/historico': typeof HistoricoRoute
-  '/ranking': typeof RankingRoute
   '/regras': typeof RegrasRoute
-  '/reset-password': typeof ResetPasswordRoute
   '/sala/$roomId': typeof SalaRoomIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/historico': typeof HistoricoRoute
-  '/ranking': typeof RankingRoute
   '/regras': typeof RegrasRoute
-  '/reset-password': typeof ResetPasswordRoute
   '/sala/$roomId': typeof SalaRoomIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/historico': typeof HistoricoRoute
-  '/ranking': typeof RankingRoute
   '/regras': typeof RegrasRoute
-  '/reset-password': typeof ResetPasswordRoute
   '/sala/$roomId': typeof SalaRoomIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths:
-    | '/'
-    | '/historico'
-    | '/ranking'
-    | '/regras'
-    | '/reset-password'
-    | '/sala/$roomId'
+  fullPaths: '/' | '/regras' | '/sala/$roomId'
   fileRoutesByTo: FileRoutesByTo
-  to:
-    | '/'
-    | '/historico'
-    | '/ranking'
-    | '/regras'
-    | '/reset-password'
-    | '/sala/$roomId'
-  id:
-    | '__root__'
-    | '/'
-    | '/historico'
-    | '/ranking'
-    | '/regras'
-    | '/reset-password'
-    | '/sala/$roomId'
+  to: '/' | '/regras' | '/sala/$roomId'
+  id: '__root__' | '/' | '/regras' | '/sala/$roomId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  HistoricoRoute: typeof HistoricoRoute
-  RankingRoute: typeof RankingRoute
   RegrasRoute: typeof RegrasRoute
-  ResetPasswordRoute: typeof ResetPasswordRoute
   SalaRoomIdRoute: typeof SalaRoomIdRoute
 }
 
@@ -117,32 +68,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/historico': {
-      id: '/historico'
-      path: '/historico'
-      fullPath: '/historico'
-      preLoaderRoute: typeof HistoricoRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/ranking': {
-      id: '/ranking'
-      path: '/ranking'
-      fullPath: '/ranking'
-      preLoaderRoute: typeof RankingRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/regras': {
       id: '/regras'
       path: '/regras'
       fullPath: '/regras'
       preLoaderRoute: typeof RegrasRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/reset-password': {
-      id: '/reset-password'
-      path: '/reset-password'
-      fullPath: '/reset-password'
-      preLoaderRoute: typeof ResetPasswordRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sala/$roomId': {
@@ -157,10 +87,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  HistoricoRoute: HistoricoRoute,
-  RankingRoute: RankingRoute,
   RegrasRoute: RegrasRoute,
-  ResetPasswordRoute: ResetPasswordRoute,
   SalaRoomIdRoute: SalaRoomIdRoute,
 }
 export const routeTree = rootRouteImport

@@ -1,13 +1,31 @@
-import type { Tables } from "@/integrations/supabase/types";
-export type Lobby = Tables<"lobbies">;
+export type Lobby = {
+  id: string;
+  name: string;
+  host_id: string | null;
+  capacity: number;
+  match_tokens?: number;
+  loss_penalty?: number;
+  entry?: number;
+  initial_points?: number;
+  win_cards: number;
+  private: boolean;
+  status: string;
+  player_count: number;
+  revision: number;
+  created_at: string;
+};
+
 export type Player = {
   user_id: string;
+  player_name?: string;
   seat: number;
   hand: number[];
   points: number;
+  eliminated?: boolean;
   abandoned: boolean;
   card_count: number;
 };
+
 export type Room = {
   lobby: Lobby;
   invite: string | null;
@@ -15,15 +33,61 @@ export type Room = {
   top_discard: number | null;
   turn_id: string | null;
   phase: string;
-  pot: number;
+  round_number?: number;
+  round_winner_id?: string | null;
   winner_id: string | null;
   revealed: number[][];
   updated_at: string;
   players: Player[];
 };
-export type Ranking = { name: string; wins: number; games: number };
-export const playerName = (id: string) => `Jogador ${id.slice(0, 4).toUpperCase()}`;
+
+export function lobbyMatchTokens(lobby: Pick<Lobby, "match_tokens" | "initial_points">): number {
+  if (typeof lobby.match_tokens === "number" && lobby.match_tokens > 0) return lobby.match_tokens;
+  if (typeof lobby.initial_points === "number" && lobby.initial_points > 0)
+    return lobby.initial_points;
+  return 10;
+}
+
+export function lobbyLossPenalty(lobby: Pick<Lobby, "loss_penalty" | "entry">): number {
+  if (typeof lobby.loss_penalty === "number" && lobby.loss_penalty > 0) return lobby.loss_penalty;
+  if (typeof lobby.entry === "number" && lobby.entry > 0) return lobby.entry;
+  return 1;
+}
+
+export function validateMatchTokenConfig(matchTokens: number, lossPenalty: number): string | null {
+  if (!Number.isInteger(matchTokens) || matchTokens < 1 || matchTokens > 100000) {
+    return "Os tokens da partida devem ser um número inteiro entre 1 e 100.000.";
+  }
+  if (!Number.isInteger(lossPenalty) || lossPenalty < 1 || lossPenalty > 100000) {
+    return "O desconto por vitória deve ser um número inteiro entre 1 e 100.000.";
+  }
+  if (lossPenalty > matchTokens) {
+    return "O desconto por vitória não pode ser maior que os tokens da partida.";
+  }
+  return null;
+}
+
+export function playerDisplayName(
+  player?: Pick<Player, "user_id" | "player_name"> | null,
+  fallbackId?: string | null,
+): string {
+  const custom = player?.player_name?.trim();
+  if (custom) return custom;
+  const id = player?.user_id ?? fallbackId ?? "";
+  return id ? `Jogador ${id.slice(0, 4).toUpperCase()}` : "Jogador";
+}
+
+export function playerInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const first = parts[0];
+  if (!first) return "JG";
+  const last = parts[parts.length - 1];
+  if (parts.length === 1 || !last) return first.slice(0, 2).toUpperCase();
+  return `${first[0] ?? ""}${last[0] ?? ""}`.toUpperCase();
+}
+
 export const tokenFormat = (n: number) => new Intl.NumberFormat("pt-BR").format(n);
+
 export function cardInfo(id: number) {
   const value = ((id % 52) % 13) + 1;
   const suit = Math.floor((id % 52) / 13);
@@ -36,6 +100,7 @@ export function cardInfo(id: number) {
     red: suit === 1 || suit === 2,
   };
 }
+
 export function orderCards(cards: number[]) {
   return [...cards].sort((a, b) => {
     const x = cardInfo(a),

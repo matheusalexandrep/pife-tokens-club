@@ -1,25 +1,43 @@
 import { createServerFn } from "@tanstack/react-start";
 import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
-import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import type { Database, Json } from "@/integrations/supabase/types";
-import type { Room, Ranking } from "./types";
-export const publicLobbies = createServerFn({ method: "GET" }).handler(async () => {
-  const url = process.env["SUPABASE_URL"],
-    key = process.env["SUPABASE_PUBLISHABLE_KEY"];
+import type { Lobby, Room } from "./types";
+
+function createAnonSupabaseClient() {
+  const url = process.env["SUPABASE_URL"];
+  const key = process.env["SUPABASE_PUBLISHABLE_KEY"];
   if (!url || !key) throw new Error("As salas estão temporariamente indisponíveis.");
-  const client = createClient<Database>(url, key, {
-    auth: { persistSession: false },
+  return createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
     global: {
       fetch: (input, init) => {
         const h = new Headers(init?.headers);
-        if (key.startsWith("sb_") && h.get("Authorization") === `Bearer ${key}`)
+        if (key.startsWith("sb_") && h.get("Authorization") === `Bearer ${key}`) {
           h.delete("Authorization");
+        }
         h.set("apikey", key);
         return fetch(input, { ...init, headers: h });
       },
     },
   });
+}
+
+function formatRpcError(error: { code?: string; message: string }): Error {
+  if (
+    error.code === "PGRST202" ||
+    error.code === "42501" ||
+    error.message.includes("Entre na sua conta") ||
+    error.message.includes("Could not find the function")
+  ) {
+    return new Error(
+      "O banco de dados ainda precisa ser atualizado no Lovable para jogar sem login e com tokens por partida.",
+    );
+  }
+  return new Error(error.message);
+}
+
+export const publicLobbies = createServerFn({ method: "GET" }).handler(async () => {
+  const client = createAnonSupabaseClient();
   const { data, error } = await client
     .from("lobbies")
     .select("*")
@@ -27,8 +45,9 @@ export const publicLobbies = createServerFn({ method: "GET" }).handler(async () 
     .order("created_at", { ascending: false })
     .limit(100);
   if (error) throw new Error("Não foi possível carregar as salas.");
-  return data;
+  return (data ?? []) as unknown as Lobby[];
 });
+
 const actionSchema = z.object({
   action: z.enum([
     "create",
@@ -39,64 +58,46 @@ const actionSchema = z.object({
     "pickup",
     "discard",
     "win",
+    "next_round",
     "leave",
     "timeout",
   ]),
+  player_id: z.string().uuid(),
+  player_secret: z.string().uuid(),
   room: z.string().uuid().optional(),
   payload: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
 });
+
 export const gameAction = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
   .inputValidator(actionSchema)
-  .handler(async ({ data, context }) => {
-    const { data: result, error } = await context.supabase.rpc("pife_action", {
+  .handler(async ({ data }) => {
+    const client = createAnonSupabaseClient();
+    const { data: result, error } = await client.rpc("pife_action", {
       action: data.action,
+      player_id: data.player_id,
+      player_secret: data.player_secret,
       ...(data.room ? { room: data.room } : {}),
-      payload: (data.payload ?? {}) as Json,
+      payload: data.payload ?? {},
     });
-    if (error) throw new Error(error.message);
-    return result;
+    if (error) throw formatRpcError(error);
+    return result as string | null;
   });
+
 export const roomState = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator(z.object({ room: z.string().uuid() }))
-  .handler(async ({ data, context }) => {
-    const { data: result, error } = await context.supabase.rpc("pife_room", { room: data.room });
-    if (error) throw new Error(error.message);
+  .inputValidator(
+    z.object({
+      room: z.string().uuid(),
+      player_id: z.string().uuid(),
+      player_secret: z.string().uuid(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const client = createAnonSupabaseClient();
+    const { data: result, error } = await client.rpc("pife_room", {
+      room: data.room,
+      player_id: data.player_id,
+      player_secret: data.player_secret,
+    });
+    if (error) throw formatRpcError(error);
     return result as unknown as Room;
-  });
-export const myAccount = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const [wallet, history, ledger, rooms, rank] = await Promise.all([
-      context.supabase.from("wallets").select("balance").eq("user_id", context.userId).single(),
-      context.supabase
-        .from("match_results")
-        .select("*,lobbies(name)")
-        .eq("user_id", context.userId)
-        .order("created_at", { ascending: false })
-        .limit(50),
-      context.supabase
-        .from("token_transactions")
-        .select("*")
-        .eq("user_id", context.userId)
-        .order("created_at", { ascending: false })
-        .limit(50),
-      context.supabase
-        .from("lobbies")
-        .select("*")
-        .neq("status", "finished")
-        .order("created_at", { ascending: false })
-        .limit(100),
-      context.supabase.rpc("pife_ranking"),
-    ]);
-    if (wallet.error || history.error || ledger.error || rooms.error || rank.error)
-      throw new Error("Não foi possível carregar sua conta.");
-    return {
-      balance: wallet.data.balance,
-      history: history.data,
-      ledger: ledger.data,
-      rooms: rooms.data,
-      ranking: rank.data as unknown as Ranking[],
-    };
   });

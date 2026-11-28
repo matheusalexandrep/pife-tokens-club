@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/pife/app-shell";
 import { PlayingCard } from "@/components/pife/playing-card";
+
 export const Route = createFileRoute("/regras")({
   head: () => ({
     meta: [
@@ -8,7 +9,7 @@ export const Route = createFileRoute("/regras")({
       {
         name: "description",
         content:
-          "Aprenda as regras de Pife: trincas, sequências, turnos e vitórias com 9 ou 10 cartas.",
+          "Aprenda as regras de Pife: trincas, sequências, turnos, tokens por partida e vitórias com 9 ou 10 cartas.",
       },
       { property: "og:title", content: "Regras do Pife — Pife Club" },
       { property: "og:description", content: "Tudo para começar sua próxima rodada de Pife." },
@@ -18,6 +19,7 @@ export const Route = createFileRoute("/regras")({
   }),
   component: Rules,
 });
+
 function Rules() {
   return (
     <AppShell title="Como jogar">
@@ -28,7 +30,7 @@ function Rules() {
           <h2 className="text-foreground text-lg mb-3">01 · A mesa</h2>
           <p>
             De 2 a 4 jogadores, dois baralhos de 52 cartas e nenhum curinga. Cada jogador recebe 9
-            cartas. A primeira vez é sorteada.
+            cartas. A primeira vez é sorteada. Não há login: basta colocar seu nome e entrar.
           </p>
         </section>
         <section>
@@ -71,19 +73,20 @@ function Rules() {
           </p>
         </section>
         <section>
-          <h2 className="text-foreground text-lg mb-3">05 · Tokens e companhia</h2>
+          <h2 className="text-foreground text-lg mb-3">05 · Tokens da partida</h2>
           <p>
-            Cada nova conta recebe 1.000 tokens virtuais. A entrada é descontada apenas quando a
-            partida começa. O vencedor recebe a soma das entradas: quatro jogadores com entrada de
-            100 tokens formam um prêmio de 400 tokens.
+            Os tokens existem <strong>apenas dentro da partida</strong> — não há carteira fixa nem
+            saldo acumulado entre salas. Ao criar o lobby, o anfitrião escolhe quantos tokens cada
+            jogador começa e quantos tokens serão descontados de cada oponente a cada vitória de
+            rodada.
           </p>
           <p>
-            Todos começam com os mesmos pontos da sala. Salas gratuitas não movimentam tokens.
-            Abandonar uma partida iniciada perde a entrada; se apenas um jogador ficar, ele recebe o
-            prêmio.
+            Sempre que alguém bate, apenas os oponentes perdem o valor definido. Quem zerar seus
+            tokens é eliminado, e as rodadas continuam até restar apenas um jogador campeão na mesa.
           </p>
           <p className="text-primary">
-            Os tokens são exclusivamente virtuais, sem compra ou conversão em dinheiro real.
+            Os tokens são exclusivamente virtuais, usados apenas para acompanhar a disputa de cada
+            partida.
           </p>
         </section>
       </div>
