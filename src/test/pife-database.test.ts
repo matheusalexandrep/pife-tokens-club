@@ -358,4 +358,48 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
       expect(activeRow?.hand).toContain(kept);
     }
   });
+
+  it("removes a mid-match leaver, returns their hand to the bottom of the deck, and skips to the next player", async () => {
+    const id = await fullRoom(3, 5, 1);
+    const all = [players[0]!, players[1]!, players[2]!];
+    const before = await state(all[0]!, id);
+    const leaver = all.find((pl) => pl.id === before.turn_id)!;
+    const remaining = all.filter((pl) => pl.id !== leaver.id);
+    const viewer = remaining[0]!;
+
+    const leaverState = await state(leaver, id);
+    const leaverHand = leaverState.players.find((pl) => pl.user_id === leaver.id)?.hand ?? [];
+    expect(leaverHand).toHaveLength(9);
+
+    const deckBeforeRows = (await sql.query(
+      "SELECT deck FROM public.game_states WHERE lobby_id = $1::uuid",
+      [id],
+    )) as Array<{ deck: number[] }>;
+    const deckBefore = deckBeforeRows[0]?.deck ?? [];
+    expect(deckBefore.length).toBeGreaterThan(0);
+
+    await action(leaver, "leave", id);
+
+    const after = await state(viewer, id);
+    // Removed completely from match & lobby
+    expect(after.lobby.player_count).toBe(2);
+    expect(after.players.map((pl) => pl.user_id)).not.toContain(leaver.id);
+    expect(after.players).toHaveLength(2);
+    // Turn skipped to one of the remaining players in draw phase
+    expect(after.turn_id).not.toBe(leaver.id);
+    expect(remaining.map((pl) => pl.id)).toContain(after.turn_id);
+    expect(after.phase).toBe("draw");
+
+    // Cards returned strictly to the BOTTOM of the deck (prefix unchanged, tail = leaver's hand)
+    const deckAfterRows = (await sql.query(
+      "SELECT deck FROM public.game_states WHERE lobby_id = $1::uuid",
+      [id],
+    )) as Array<{ deck: number[] }>;
+    const deckAfter = deckAfterRows[0]?.deck ?? [];
+    expect(deckAfter).toHaveLength(deckBefore.length + leaverHand.length);
+    expect(deckAfter.slice(0, deckBefore.length)).toEqual(deckBefore);
+    expect([...deckAfter.slice(deckBefore.length)].sort((a, b) => a - b)).toEqual(
+      [...leaverHand].sort((a, b) => a - b),
+    );
+  });
 });

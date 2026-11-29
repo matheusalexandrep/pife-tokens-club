@@ -633,9 +633,20 @@ BEGIN
         WHERE id = v_room;
       END IF;
     ELSIF l.status = 'playing' THEN
-      UPDATE public.lobby_members
-      SET abandoned = true, hand = '{}'
+      IF g.phase <> 'round_end' AND cardinality(p.hand) > 0 THEN
+        SELECT array_agg(v ORDER BY random()) INTO candidate_hand
+        FROM unnest(p.hand) v;
+        g.deck := g.deck || coalesce(candidate_hand, '{}');
+      END IF;
+
+      DELETE FROM public.lobby_members
       WHERE lobby_id = v_room AND user_id = p_player_id;
+
+      SELECT user_id INTO next_host
+      FROM public.lobby_members
+      WHERE lobby_id = v_room AND NOT abandoned
+      ORDER BY seat
+      LIMIT 1;
 
       SELECT count(*) INTO new_count
       FROM public.lobby_members
@@ -655,10 +666,18 @@ BEGIN
           DELETE FROM public.lobbies WHERE id = v_room;
         ELSE
           UPDATE public.lobbies
-          SET status = 'finished', player_count = new_count, revision = revision + 1
+          SET
+            status = 'finished',
+            player_count = new_count,
+            host_id = CASE WHEN host_id = p_player_id THEN next_host ELSE host_id END,
+            revision = revision + 1
           WHERE id = v_room;
           UPDATE public.game_states
-          SET winner_id = next_uid, updated_at = now()
+          SET
+            deck = g.deck,
+            last_discard_by = CASE WHEN last_discard_by = p_player_id THEN NULL ELSE last_discard_by END,
+            winner_id = next_uid,
+            updated_at = now()
           WHERE lobby_id = v_room;
         END IF;
       ELSE
@@ -669,11 +688,25 @@ BEGIN
           ORDER BY (seat - p.seat + l.capacity) % l.capacity
           LIMIT 1;
           UPDATE public.game_states
-          SET turn_id = next_uid, phase = 'draw', updated_at = now()
+          SET
+            deck = g.deck,
+            last_discard_by = CASE WHEN last_discard_by = p_player_id THEN NULL ELSE last_discard_by END,
+            turn_id = next_uid,
+            phase = 'draw',
+            updated_at = now()
+          WHERE lobby_id = v_room;
+        ELSE
+          UPDATE public.game_states
+          SET
+            deck = g.deck,
+            last_discard_by = CASE WHEN last_discard_by = p_player_id THEN NULL ELSE last_discard_by END
           WHERE lobby_id = v_room;
         END IF;
         UPDATE public.lobbies
-        SET player_count = new_count, revision = revision + 1
+        SET
+          player_count = new_count,
+          host_id = CASE WHEN host_id = p_player_id THEN next_host ELSE host_id END,
+          revision = revision + 1
         WHERE id = v_room;
       END IF;
     END IF;

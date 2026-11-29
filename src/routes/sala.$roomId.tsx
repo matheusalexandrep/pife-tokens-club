@@ -566,11 +566,16 @@ function GameRoom() {
             ...(Object.keys(payload).length > 0 ? { payload } : {}),
           },
         });
-        await Promise.all([
-          query.invalidateQueries({ queryKey: ["room", roomId] }),
-          query.invalidateQueries({ queryKey: ["lobbies"] }),
-        ]);
-        if (name === "leave") await navigate({ to: "/" });
+        if (name === "leave") {
+          query.removeQueries({ queryKey: ["room", roomId] });
+          await query.invalidateQueries({ queryKey: ["lobbies"] });
+          await navigate({ to: "/" });
+        } else {
+          await Promise.all([
+            query.invalidateQueries({ queryKey: ["room", roomId] }),
+            query.invalidateQueries({ queryKey: ["lobbies"] }),
+          ]);
+        }
       } catch (e) {
         toast.error(e instanceof Error ? e.message : "Não foi possível realizar a jogada.");
       } finally {
@@ -1974,7 +1979,7 @@ function GameRoom() {
               {ownWaiting
                 ? "Você sairá da fila de espera para a próxima partida."
                 : room?.lobby.status === "playing"
-                  ? "Ao sair agora, você abandona a partida em andamento."
+                  ? "Ao sair agora, você será removido da partida, suas cartas voltarão para a parte de baixo do monte e a vez passará para o próximo jogador."
                   : room && room.lobby.player_count <= 1
                     ? "Se todos saírem, a sala ficará vazia e sumirá automaticamente em 1 minuto."
                     : "Você pode voltar ao salão e escolher outra mesa."}
