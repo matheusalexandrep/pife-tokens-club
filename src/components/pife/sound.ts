@@ -1,6 +1,7 @@
 const SOUND_KEY = "pife_club_sound_v1";
 
 let audioCtx: AudioContext | null = null;
+let noiseBuffer: AudioBuffer | null = null;
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === "undefined") return null;
@@ -12,6 +13,20 @@ function getAudioContext(): AudioContext | null {
     audioCtx = new Ctor();
   }
   return audioCtx;
+}
+
+function getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+  if (noiseBuffer && noiseBuffer.sampleRate === ctx.sampleRate) {
+    return noiseBuffer;
+  }
+  const length = Math.floor(ctx.sampleRate * 0.25);
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < length; i++) {
+    data[i] = Math.random() * 2 - 1;
+  }
+  noiseBuffer = buffer;
+  return buffer;
 }
 
 export function isSoundEnabled(): boolean {
@@ -163,4 +178,104 @@ export function playCountdownTick(secondsLeft: number): void {
   gain.connect(ctx.destination);
   osc.start(now);
   osc.stop(now + 0.075);
+}
+
+/**
+ * Plays a realistic cardstock slide/swish sound when drawing from the deck or discard pile.
+ */
+export function playCardDrawSound(subtle = false): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  if (ctx.state === "suspended") {
+    void ctx.resume().catch(() => {});
+  }
+  const now = ctx.currentTime + 0.004;
+  const scale = subtle ? 0.52 : 1;
+
+  // Crisp paper slide (bandpass noise sweeping upward)
+  const src = ctx.createBufferSource();
+  src.buffer = getNoiseBuffer(ctx);
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = "bandpass";
+  filter.Q.setValueAtTime(1.6, now);
+  filter.frequency.setValueAtTime(1350, now);
+  filter.frequency.exponentialRampToValueAtTime(2900, now + 0.095);
+
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.linearRampToValueAtTime(0.11 * scale, now + 0.016);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.105);
+
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(ctx.destination);
+  src.start(now);
+  src.stop(now + 0.115);
+
+  // Subtle cardstock edge flick at the end of the pull
+  const flick = ctx.createOscillator();
+  const flickGain = ctx.createGain();
+  flick.type = "triangle";
+  flick.frequency.setValueAtTime(340, now + 0.055);
+  flick.frequency.exponentialRampToValueAtTime(150, now + 0.095);
+
+  flickGain.gain.setValueAtTime(0.0001, now + 0.055);
+  flickGain.gain.linearRampToValueAtTime(0.032 * scale, now + 0.062);
+  flickGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.1);
+
+  flick.connect(flickGain);
+  flickGain.connect(ctx.destination);
+  flick.start(now + 0.055);
+  flick.stop(now + 0.105);
+}
+
+/**
+ * Plays a realistic cardstock snap & soft felt thump when discarding a card onto the table.
+ */
+export function playCardDiscardSound(subtle = false): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  if (ctx.state === "suspended") {
+    void ctx.resume().catch(() => {});
+  }
+  const now = ctx.currentTime + 0.004;
+  const scale = subtle ? 0.55 : 1;
+
+  // Quick air-whoosh + crisp paper snap on impact
+  const src = ctx.createBufferSource();
+  src.buffer = getNoiseBuffer(ctx);
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = "bandpass";
+  filter.Q.setValueAtTime(1.1, now);
+  filter.frequency.setValueAtTime(2200, now);
+  filter.frequency.exponentialRampToValueAtTime(750, now + 0.075);
+
+  const noiseGain = ctx.createGain();
+  noiseGain.gain.setValueAtTime(0.0001, now);
+  noiseGain.gain.linearRampToValueAtTime(0.13 * scale, now + 0.01);
+  noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
+
+  src.connect(filter);
+  filter.connect(noiseGain);
+  noiseGain.connect(ctx.destination);
+  src.start(now);
+  src.stop(now + 0.09);
+
+  // Soft low-mid felt table tap
+  const thump = ctx.createOscillator();
+  const thumpGain = ctx.createGain();
+  thump.type = "sine";
+  thump.frequency.setValueAtTime(185, now + 0.012);
+  thump.frequency.exponentialRampToValueAtTime(68, now + 0.072);
+
+  thumpGain.gain.setValueAtTime(0.0001, now + 0.012);
+  thumpGain.gain.linearRampToValueAtTime(0.075 * scale, now + 0.019);
+  thumpGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.078);
+
+  thump.connect(thumpGain);
+  thumpGain.connect(ctx.destination);
+  thump.start(now + 0.012);
+  thump.stop(now + 0.085);
 }

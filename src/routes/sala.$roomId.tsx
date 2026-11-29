@@ -36,6 +36,8 @@ import { CardBack3D, PlayingCard } from "@/components/pife/playing-card";
 import { useLobbyUpdates } from "@/components/pife/realtime";
 import {
   isSoundEnabled,
+  playCardDiscardSound,
+  playCardDrawSound,
   playCountdownTick,
   playMyTurnAlert,
   playTurnChime,
@@ -439,6 +441,7 @@ function GameRoom() {
           y: seatRect.top + seatRect.height / 2 - 40,
         };
         if (curr.deckCount < prev.deckCount && deckRect) {
+          if (soundOn) playCardDrawSound(true);
           launchFlight(
             null,
             { x: deckRect.left, y: deckRect.top, width: deckRect.width, height: deckRect.height },
@@ -457,6 +460,7 @@ function GameRoom() {
             },
           );
         } else if (curr.deckCount === prev.deckCount && prev.topDiscard !== null && discardRect) {
+          if (soundOn) playCardDrawSound(true);
           launchFlight(
             prev.topDiscard,
             {
@@ -491,6 +495,7 @@ function GameRoom() {
       curr.lastDiscardBy !== player?.id &&
       discardRect
     ) {
+      if (soundOn) playCardDiscardSound(true);
       const seatRect = findSeatRect(curr.lastDiscardBy);
       if (seatRect) {
         launchFlight(
@@ -517,7 +522,7 @@ function GameRoom() {
         );
       }
     }
-  }, [launchFlight, player?.id, room]);
+  }, [launchFlight, player?.id, room, soundOn]);
 
   const action = useCallback(
     async (
@@ -749,6 +754,7 @@ function GameRoom() {
 
   const triggerAnimatedDraw = useCallback(() => {
     if (!drawEnabled || busy) return;
+    if (soundOn) playCardDrawSound();
     const deckRect = deckPileRef.current?.getBoundingClientRect();
     if (deckRect) {
       const target = getHandTargetPoint();
@@ -771,12 +777,13 @@ function GameRoom() {
       );
     }
     void action("draw");
-  }, [action, busy, drawEnabled, getHandTargetPoint, launchFlight]);
+  }, [action, busy, drawEnabled, getHandTargetPoint, launchFlight, soundOn]);
 
   const triggerAnimatedPickup = useCallback(() => {
     if (busy || room?.top_discard === null || room?.top_discard === undefined) return;
     const discardRect = discardPileRef.current?.getBoundingClientRect();
     if (drawEnabled) {
+      if (soundOn) playCardDrawSound();
       if (discardRect) {
         const target = getHandTargetPoint();
         launchFlight(
@@ -804,6 +811,7 @@ function GameRoom() {
       }
       void action("pickup");
     } else if (canStealWin) {
+      if (soundOn) playCardDrawSound();
       if (discardRect) {
         const target = getHandTargetPoint();
         launchFlight(
@@ -831,11 +839,21 @@ function GameRoom() {
       }
       void action("win_discard");
     }
-  }, [action, busy, canStealWin, drawEnabled, getHandTargetPoint, launchFlight, room?.top_discard]);
+  }, [
+    action,
+    busy,
+    canStealWin,
+    drawEnabled,
+    getHandTargetPoint,
+    launchFlight,
+    room?.top_discard,
+    soundOn,
+  ]);
 
   const triggerAnimatedDiscard = useCallback(
     (cardId: number) => {
       if (!canDiscard) return;
+      if (soundOn) playCardDiscardSound();
       const discardRect = discardPileRef.current?.getBoundingClientRect();
       const cardEl = handAreaRef.current?.querySelector<HTMLElement>(`[data-card-id="${cardId}"]`);
       if (discardRect && cardEl) {
@@ -860,7 +878,7 @@ function GameRoom() {
       }
       void action("discard", undefined, cardId);
     },
-    [action, canDiscard, launchFlight],
+    [action, canDiscard, launchFlight, soundOn],
   );
 
   function startCardDrag(
@@ -986,6 +1004,7 @@ function GameRoom() {
 
       if (curr.source === "hand" && curr.cardId !== null) {
         if (curr.overZone === "table" && canDiscard) {
+          if (soundOn) playCardDiscardSound();
           const discardRect = discardPileRef.current?.getBoundingClientRect();
           if (discardRect) {
             launchFlight(
@@ -1035,6 +1054,7 @@ function GameRoom() {
         }
       } else if (curr.source === "deck" || curr.source === "discard") {
         if (curr.overZone === "hand") {
+          if (soundOn) playCardDrawSound();
           const target = getHandTargetPoint(e.clientX);
           pendingInsertIndexRef.current = target.index;
           launchFlight(
@@ -1096,7 +1116,16 @@ function GameRoom() {
       window.removeEventListener("pointerup", handleUp);
       window.removeEventListener("pointercancel", handleUp);
     };
-  }, [isDragging, action, canDiscard, canStealWin, drawEnabled, getHandTargetPoint, launchFlight]);
+  }, [
+    isDragging,
+    action,
+    canDiscard,
+    canStealWin,
+    drawEnabled,
+    getHandTargetPoint,
+    launchFlight,
+    soundOn,
+  ]);
 
   return (
     <AppShell title="Mesa de Pife">
