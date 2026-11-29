@@ -1,9 +1,18 @@
 import { useState, type ReactNode } from "react";
 import { Link, useLocation } from "@tanstack/react-router";
-import { LayoutGrid, BookOpen, ArrowUpRight, ShieldCheck, UserRound, Pencil } from "lucide-react";
+import {
+  LayoutGrid,
+  BookOpen,
+  ArrowUpRight,
+  ShieldCheck,
+  UserRound,
+  Pencil,
+  Download,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NameDialog } from "./name-dialog";
 import { usePlayer } from "./player-context";
+import { usePwaInstall } from "./pwa";
 import { playerInitials } from "@/lib/pife/types";
 
 export function AppShell({
@@ -14,6 +23,7 @@ export function AppShell({
   title?: string;
 }) {
   const { player, hasName } = usePlayer();
+  const { canInstall, install } = usePwaInstall();
   const [nameDialogOpen, setNameDialogOpen] = useState(false);
   const path = useLocation({ select: (l) => l.pathname });
   const links = [
@@ -73,6 +83,12 @@ export function AppShell({
               <span className="status-dot" />
               Clube online
             </span>
+            {canInstall && (
+              <Button variant="secondary" className="h-10 gap-2" onClick={() => void install()}>
+                <Download size={15} />
+                <span className="hidden sm:inline">Instalar app</span>
+              </Button>
+            )}
             {hasName && player ? (
               <Button
                 variant="outline"

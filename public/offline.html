@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b1411" />
+    <title>Sem conexão — Pife Club</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: #0b1411;
+        color: #f1efe6;
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+        padding: 24px;
+        text-align: center;
+      }
+      .card {
+        max-width: 360px;
+        padding: 32px 24px;
+        border: 1px solid #263932;
+        border-radius: 10px;
+        background: #12201b;
+      }
+      .spade {
+        font-size: 40px;
+        color: #5ee39e;
+        line-height: 1;
+      }
+      h1 {
+        font-size: 20px;
+        margin: 14px 0 8px;
+      }
+      p {
+        font-size: 13px;
+        color: #93a69e;
+        line-height: 1.6;
+        margin: 0 0 20px;
+      }
+      button {
+        background: #5ee39e;
+        color: #0b1411;
+        border: 0;
+        border-radius: 6px;
+        padding: 10px 18px;
+        font-weight: 600;
+        font-size: 13px;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="spade">♠</div>
+      <h1>Você está sem conexão</h1>
+      <p>
+        O Pife Club precisa de internet para sincronizar a mesa com os outros jogadores. Verifique
+        sua conexão e tente novamente.
+      </p>
+      <button type="button" onclick="window.location.reload()">Tentar novamente</button>
+    </main>
+  </body>
+</html>

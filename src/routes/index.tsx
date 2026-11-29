@@ -421,17 +421,15 @@ function Index() {
             <Search size={28} />
             <h3 className="text-foreground mb-2">Nenhuma mesa ativa por aqui</h3>
             <p>Apenas salas com jogadores aparecem no salão. Crie uma sala para começar!</p>
-            <div className="flex flex-wrap justify-center gap-2 mt-5">
+            <div className="flex flex-wrap items-center justify-center gap-3 mt-5">
               <Button onClick={() => openLobbyDialog("create")}>
                 <Plus size={15} />
                 Criar minha sala
               </Button>
-              {tab === "private" && (
-                <Button variant="outline" onClick={() => openLobbyDialog("invite")}>
-                  <KeyRound />
-                  Inserir convite
-                </Button>
-              )}
+              <Button variant="outline" onClick={() => openLobbyDialog("invite")}>
+                <KeyRound size={15} />
+                Inserir convite
+              </Button>
             </div>
           </div>
         )}

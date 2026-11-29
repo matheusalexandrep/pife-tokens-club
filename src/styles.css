@@ -454,7 +454,7 @@
   border: 1px dashed var(--border);
   border-radius: 6px;
 }
-.empty-state svg {
+.empty-state > svg {
   margin: 0 auto 16px;
 }
 .field {
