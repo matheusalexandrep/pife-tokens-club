@@ -512,4 +512,17 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     expect(fin.lobby.status).toBe("finished");
     expect(fin.winner_id).toBe(p1.id);
   });
+
+  it("closes a lobby automatically after 30s when all players silently disconnect without clicking leave", async () => {
+    const id = await fullRoom(2, 5, 1, 9);
+    await sql.query(
+      "UPDATE public.lobby_members SET last_seen_at = now() - interval '31 seconds' WHERE lobby_id = $1::uuid",
+      [id],
+    );
+    await sql.query("SELECT public.pife_cleanup_empty_lobbies()");
+    const rows = (await sql.query("SELECT id FROM public.lobbies WHERE id = $1::uuid", [
+      id,
+    ])) as Array<{ id: string }>;
+    expect(rows).toHaveLength(0);
+  });
 });

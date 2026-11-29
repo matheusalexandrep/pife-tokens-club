@@ -418,6 +418,14 @@ BEGIN
   SELECT * INTO g FROM public.game_states WHERE lobby_id = p_room;
 
   IF l.status = 'playing' AND g.lobby_id IS NOT NULL THEN
+    -- Detect players who closed their browser/app silently (no heartbeat for >20s)
+    UPDATE public.lobby_members
+    SET left_at = now()
+    WHERE lobby_id = p_room
+      AND NOT abandoned
+      AND left_at IS NULL
+      AND last_seen_at <= now() - interval '20 seconds';
+
     SELECT count(*) INTO active_cnt
     FROM public.lobby_members
     WHERE lobby_id = p_room
@@ -505,7 +513,10 @@ BEGIN
 
   SELECT count(*) INTO present_cnt
   FROM public.lobby_members
-  WHERE lobby_id = p_room AND NOT abandoned AND left_at IS NULL;
+  WHERE lobby_id = p_room
+    AND NOT abandoned
+    AND left_at IS NULL
+    AND last_seen_at > now() - interval '30 seconds';
 
   IF present_cnt = 0 THEN
     DELETE FROM public.lobbies WHERE id = p_room;
@@ -544,6 +555,7 @@ BEGIN
       WHERE m.lobby_id = l.id
         AND NOT m.abandoned
         AND m.left_at IS NULL
+        AND m.last_seen_at > now() - interval '30 seconds'
     )
     OR (
       l.status = 'finished'
@@ -552,35 +564,6 @@ BEGIN
         FROM public.game_states g
         WHERE g.lobby_id = l.id
           AND g.updated_at <= now() - interval '5 minutes'
-      )
-    )
-    OR (
-      l.status = 'waiting'
-      AND l.created_at <= now() - interval '5 minutes'
-      AND NOT EXISTS (
-        SELECT 1
-        FROM public.lobby_members m
-        WHERE m.lobby_id = l.id
-          AND NOT m.abandoned
-          AND m.left_at IS NULL
-          AND m.last_seen_at > now() - interval '5 minutes'
-      )
-    )
-    OR (
-      l.status = 'playing'
-      AND EXISTS (
-        SELECT 1
-        FROM public.game_states g
-        WHERE g.lobby_id = l.id
-          AND g.updated_at <= now() - interval '15 minutes'
-      )
-      AND NOT EXISTS (
-        SELECT 1
-        FROM public.lobby_members m
-        WHERE m.lobby_id = l.id
-          AND NOT m.abandoned
-          AND m.left_at IS NULL
-          AND m.last_seen_at > now() - interval '15 minutes'
       )
     );
   GET DIAGNOSTICS removed = ROW_COUNT;
@@ -1389,6 +1372,10 @@ BEGIN
     UPDATE public.lobbies
     SET player_count = present_cnt, empty_since = NULL, revision = revision + 1
     WHERE id = p_room;
+  ELSIF m.last_seen_at < now() - interval '5 seconds' THEN
+    UPDATE public.lobby_members
+    SET last_seen_at = now()
+    WHERE lobby_id = p_room AND user_id = p_player_id;
   END IF;
 
   SELECT * INTO l FROM public.lobbies WHERE id = p_room;
