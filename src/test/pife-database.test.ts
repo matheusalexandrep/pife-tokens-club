@@ -281,4 +281,15 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     expect(finished.winner_id).toBe(p3.id);
     expect(finished.top_discard).toBe(20);
   });
+
+  it("accepts Q-K-A (Ace high) and A-2-3 (Ace low) sequences in Neon SQL, rejecting K-A-2", async () => {
+    const [qka, a23, ka2] = await Promise.all([
+      sql.query("SELECT public.valid_meld(ARRAY[11, 12, 0]) AS ok"),
+      sql.query("SELECT public.valid_meld(ARRAY[0, 1, 2]) AS ok"),
+      sql.query("SELECT public.valid_meld(ARRAY[12, 0, 1]) AS ok"),
+    ]);
+    expect((qka as Array<{ ok: boolean }>)[0]?.ok).toBe(true);
+    expect((a23 as Array<{ ok: boolean }>)[0]?.ok).toBe(true);
+    expect((ka2 as Array<{ ok: boolean }>)[0]?.ok).toBe(false);
+  });
 });

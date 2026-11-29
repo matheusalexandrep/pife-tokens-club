@@ -147,10 +147,18 @@ export function isValidMeld(cards: number[]): boolean {
   const suits = new Set(info.map((c) => c.suit));
   if (ranks.size === 1 && suits.size === cards.length) return true;
   if (suits.size === 1 && ranks.size === cards.length) {
-    const sorted = [...ranks].sort((a, b) => a - b);
-    const min = sorted[0];
-    const max = sorted[sorted.length - 1];
-    if (min !== undefined && max !== undefined && max - min + 1 === cards.length) return true;
+    const low = [...ranks].sort((a, b) => a - b);
+    const lowMin = low[0];
+    const lowMax = low[low.length - 1];
+    if (lowMin !== undefined && lowMax !== undefined && lowMax - lowMin + 1 === cards.length) {
+      return true;
+    }
+    const high = [...ranks].map((r) => (r === 1 ? 14 : r)).sort((a, b) => a - b);
+    const highMin = high[0];
+    const highMax = high[high.length - 1];
+    if (highMin !== undefined && highMax !== undefined && highMax - highMin + 1 === cards.length) {
+      return true;
+    }
   }
   return false;
 }

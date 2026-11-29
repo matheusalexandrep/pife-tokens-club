@@ -5,6 +5,7 @@ import {
   cardInfo,
   EMPTY_LOBBY_TTL_SECONDS,
   isLobbyVisible,
+  isValidMeld,
   LOBBY_CAPACITIES,
   lobbyEmptyRemainingSeconds,
   lobbyLossPenalty,
@@ -150,5 +151,14 @@ describe("Winning hand detection", () => {
     // Already-winning 9 cards cannot steal an irrelevant discard (topDiscard must be used!)
     const alreadyWinning = [0, 1, 2, 36, 37, 38, 7, 8, 9];
     expect(canWinWithDiscard(alreadyWinning, 21, 9)).toBe(false);
+  });
+
+  it("allows Ace both low (A-2-3) and high (Q-K-A), while rejecting wrap-around K-A-2", () => {
+    expect(isValidMeld([0, 1, 2])).toBe(true); // A-2-3♣
+    expect(isValidMeld([11, 12, 0])).toBe(true); // Q-K-A♣
+    expect(isValidMeld([10, 11, 12, 0])).toBe(true); // J-Q-K-A♣
+    expect(isValidMeld([12, 0, 1])).toBe(false); // K-A-2♣
+    // Full 9-card hand using Q-K-A♥ (37,38,26) + A-2-3♣ (0,1,2) + 8-9-10♣ (7,8,9)
+    expect(canWinHand([37, 38, 26, 0, 1, 2, 7, 8, 9], 9)).toBe(true);
   });
 });

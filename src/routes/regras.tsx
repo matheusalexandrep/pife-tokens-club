@@ -44,8 +44,9 @@ function Rules() {
             ))}
           </div>
           <p>
-            <strong>Sequência:</strong> três ou mais cartas seguidas, do mesmo naipe. O ás vale 1,
-            antes do 2; não há sequência K-A-2.
+            <strong>Sequência:</strong> três ou mais cartas seguidas, do mesmo naipe. O ás pode
+            formar sequência tanto no começo (A-2-3) quanto no fim do baralho (Q-K-A); não vale dar
+            a volta (K-A-2).
           </p>
           <div className="flex gap-2 my-5">
             {[3, 4, 5].map((c) => (

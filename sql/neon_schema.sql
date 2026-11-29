@@ -68,13 +68,24 @@ LANGUAGE sql
 IMMUTABLE
 AS $$
   WITH c AS (
-    SELECT (v % 52) % 13 + 1 AS r, (v % 52) / 13 AS s
+    SELECT
+      (v % 52) % 13 + 1 AS r,
+      CASE WHEN (v % 52) % 13 + 1 = 1 THEN 14 ELSE (v % 52) % 13 + 1 END AS rh,
+      (v % 52) / 13 AS s
     FROM unnest(cards) v
   )
   SELECT cardinality(cards) >= 3 AND (
     (SELECT count(DISTINCT r) = 1 AND count(DISTINCT s) = count(*) FROM c)
     OR
-    (SELECT count(DISTINCT s) = 1 AND count(DISTINCT r) = count(*) AND max(r) - min(r) + 1 = count(*) FROM c)
+    (
+      SELECT count(DISTINCT s) = 1
+        AND count(DISTINCT r) = count(*)
+        AND (
+          max(r) - min(r) + 1 = count(*)
+          OR max(rh) - min(rh) + 1 = count(*)
+        )
+      FROM c
+    )
   );
 $$;
 
