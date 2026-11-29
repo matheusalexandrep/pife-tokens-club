@@ -17,6 +17,8 @@ export type Lobby = {
 };
 
 export const EMPTY_LOBBY_TTL_SECONDS = 60;
+export const TURN_TIMEOUT_SECONDS = 30;
+export const TURN_WARNING_SECONDS = 15;
 export const MIN_LOBBY_CAPACITY = 2;
 export const MAX_LOBBY_CAPACITY = 6;
 export const LOBBY_CAPACITIES = [2, 3, 4, 5, 6] as const;

@@ -33,6 +33,7 @@ import { PlayingCard } from "@/components/pife/playing-card";
 import { useLobbyUpdates } from "@/components/pife/realtime";
 import {
   isSoundEnabled,
+  playCountdownTick,
   playTurnChime,
   setSoundEnabled,
   unlockTurnAudio,
@@ -58,6 +59,8 @@ import {
   playerDisplayName,
   playerInitials,
   tokenFormat,
+  TURN_TIMEOUT_SECONDS,
+  TURN_WARNING_SECONDS,
 } from "@/lib/pife/types";
 import { toast } from "sonner";
 
@@ -266,8 +269,12 @@ function GameRoom() {
     const tick = () =>
       setSeconds(
         room
-          ? Math.max(0, 120 - Math.floor((Date.now() - new Date(room.updated_at).getTime()) / 1000))
-          : 120,
+          ? Math.max(
+              0,
+              TURN_TIMEOUT_SECONDS -
+                Math.floor((Date.now() - new Date(room.updated_at).getTime()) / 1000),
+            )
+          : TURN_TIMEOUT_SECONDS,
       );
     tick();
     const timer = setInterval(tick, 1000);
@@ -462,6 +469,28 @@ function GameRoom() {
       lastStealSoundKey.current = null;
     }
   }, [soundOn, stealSoundKey]);
+
+  const countdownTickKey =
+    myTurn &&
+    room?.lobby.status === "playing" &&
+    room.phase !== "round_end" &&
+    !own?.abandoned &&
+    !ownEliminated &&
+    !ownWaiting &&
+    seconds >= 1 &&
+    seconds <= TURN_WARNING_SECONDS
+      ? `${room.updated_at}:${seconds}`
+      : null;
+  const lastCountdownTickKey = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (countdownTickKey && countdownTickKey !== lastCountdownTickKey.current) {
+      lastCountdownTickKey.current = countdownTickKey;
+      if (soundOn) playCountdownTick(seconds);
+    } else if (!countdownTickKey) {
+      lastCountdownTickKey.current = null;
+    }
+  }, [countdownTickKey, seconds, soundOn]);
 
   const tableSeats = room
     ? buildOrderedTableSeats(room.players, room.lobby.capacity, room.lobby.status, player?.id)
@@ -1196,7 +1225,15 @@ function GameRoom() {
                                     ? "Sua vez. Arraste do monte ou da lixeira para sua mão."
                                     : "Sua vez. Arraste uma carta para a mesa para descartar ou clique em Bater."
                                   : `A vez é de ${findName(room.turn_id)}.`}
-                      <span className="text-muted-foreground ml-3">
+                      <span
+                        className={`ml-3 ${
+                          seconds <= 5
+                            ? "text-destructive font-semibold"
+                            : seconds <= TURN_WARNING_SECONDS
+                              ? "text-gold font-semibold"
+                              : "text-muted-foreground"
+                        }`}
+                      >
                         <Clock size={12} className="inline mr-1" />
                         {seconds}s
                       </span>

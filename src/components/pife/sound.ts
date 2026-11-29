@@ -82,3 +82,32 @@ export function playTurnChime(urgent = false): void {
     playSoftNote(ctx, 880.0, now + 0.1, 0.26, 0.075);
   }
 }
+
+/**
+ * Plays a light, percussive wooden-tick countdown alert (distinct from the melodic turn chimes)
+ * during the final 15 seconds of a player's turn.
+ */
+export function playCountdownTick(secondsLeft: number): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  if (ctx.state === "suspended") {
+    void ctx.resume().catch(() => {});
+  }
+  const now = ctx.currentTime + 0.005;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  const finalFive = secondsLeft <= 5;
+
+  osc.type = "triangle";
+  osc.frequency.setValueAtTime(finalFive ? 620 : 480, now);
+  osc.frequency.exponentialRampToValueAtTime(finalFive ? 410 : 320, now + 0.055);
+
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.linearRampToValueAtTime(finalFive ? 0.055 : 0.04, now + 0.006);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.065);
+
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.075);
+}

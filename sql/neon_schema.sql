@@ -601,7 +601,7 @@ BEGIN
   END IF;
 
   IF v_action = 'timeout' THEN
-    IF g.updated_at > now() - interval '120 seconds' THEN
+    IF g.updated_at > now() - interval '30 seconds' THEN
       RAISE EXCEPTION 'O jogador ainda tem tempo para jogar.';
     END IF;
     SELECT * INTO x FROM public.lobby_members WHERE lobby_id = v_room AND user_id = g.turn_id;
