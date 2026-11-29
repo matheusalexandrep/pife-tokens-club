@@ -966,7 +966,17 @@ function GameRoom() {
     if (e.button !== 0 || busy) return;
     if (source === "deck" && !drawEnabled) return;
     if (source === "discard" && !drawEnabled && !canStealWin) return;
-    const rect = e.currentTarget.getBoundingClientRect();
+    const pileCardEl =
+      source === "deck"
+        ? deckPileRef.current?.querySelector<HTMLElement>(".playing-card")
+        : source === "discard"
+          ? discardPileRef.current?.querySelector<HTMLElement>(".playing-card")
+          : null;
+    const rect = (pileCardEl ?? e.currentTarget).getBoundingClientRect();
+    const rawOffsetX = e.clientX - rect.left;
+    const rawOffsetY = e.clientY - rect.top;
+    const offsetX = rawOffsetX >= 0 && rawOffsetX <= rect.width ? rawOffsetX : rect.width / 2;
+    const offsetY = rawOffsetY >= 0 && rawOffsetY <= rect.height ? rawOffsetY : rect.height / 2;
     setDragState({
       source,
       cardId,
@@ -974,8 +984,8 @@ function GameRoom() {
       startY: e.clientY,
       x: e.clientX,
       y: e.clientY,
-      offsetX: e.clientX - rect.left,
-      offsetY: e.clientY - rect.top,
+      offsetX,
+      offsetY,
       width: rect.width,
       height: rect.height,
       tilt: 0,
@@ -1595,6 +1605,20 @@ function GameRoom() {
                         <>
                           <div className="deck-area">
                             <div className="deck-pile">
+                              {drawEnabled && !busy && !dragState?.active && (
+                                <button
+                                  type="button"
+                                  className="pile-action-btn"
+                                  onPointerDown={(e) => startCardDrag(e, "deck", null)}
+                                  onClick={() => {
+                                    if (suppressClickRef.current) return;
+                                    triggerAnimatedDraw();
+                                  }}
+                                >
+                                  <ArrowDownToLine size={13} />
+                                  Puxar
+                                </button>
+                              )}
                               <div ref={deckPileRef} className="pile-slot">
                                 <CardBack3D
                                   stackDepth={
@@ -1619,6 +1643,34 @@ function GameRoom() {
                               <small>MONTE · {room.deck_count} cartas</small>
                             </div>
                             <div className="deck-pile">
+                              {(drawEnabled || canStealWin) &&
+                                !busy &&
+                                room.top_discard !== null &&
+                                !dragState?.active && (
+                                  <button
+                                    type="button"
+                                    className={`pile-action-btn ${!drawEnabled && canStealWin ? "is-steal" : ""}`}
+                                    onPointerDown={(e) =>
+                                      startCardDrag(e, "discard", room.top_discard)
+                                    }
+                                    onClick={() => {
+                                      if (suppressClickRef.current) return;
+                                      triggerAnimatedPickup();
+                                    }}
+                                  >
+                                    {!drawEnabled && canStealWin ? (
+                                      <>
+                                        <Trophy size={13} />
+                                        Bater
+                                      </>
+                                    ) : (
+                                      <>
+                                        <ArrowDownToLine size={13} />
+                                        Pegar
+                                      </>
+                                    )}
+                                  </button>
+                                )}
                               <div
                                 ref={discardPileRef}
                                 className={`pile-slot ${dragState?.active && dragState.source === "hand" && canDiscard ? "discard-drop-hint" : ""} ${dragState?.active && dragState.overZone === "table" ? "discard-drop-active" : ""}`}
@@ -1745,8 +1797,8 @@ function GameRoom() {
                                       ? 'Clique em "Bater com lixeira" agora para furar a fila e vencer a rodada.'
                                       : myTurn
                                         ? room.phase === "draw"
-                                          ? "Arraste do monte ou da lixeira para sua mão, ou clique em Comprar."
-                                          : "Arraste uma carta para a mesa para descartar, ou clique em Bater."
+                                          ? "Clique em Puxar sobre o monte ou arraste uma carta para sua mão."
+                                          : "Clique em uma carta para descartar, arraste para a mesa ou clique em Bater."
                                         : room.phase === "draw"
                                           ? `${activePlayerName} está escolhendo entre comprar do monte ou pegar a lixeira.`
                                           : `${activePlayerName} comprou uma carta e está escolhendo qual descartar.`}
@@ -1800,31 +1852,17 @@ function GameRoom() {
                           })}
                         </div>
                         <div className="table-controls">
-                          <Button
-                            variant="outline"
-                            disabled={!drawEnabled || busy}
-                            onClick={triggerAnimatedDraw}
-                          >
-                            <ArrowDownToLine />
-                            Comprar
-                          </Button>
-                          <Button
-                            variant="outline"
-                            disabled={!drawEnabled || busy || room.top_discard === null}
-                            onClick={triggerAnimatedPickup}
-                          >
-                            Pegar lixeira
-                          </Button>
-                          <Button
-                            variant="outline"
-                            disabled={!canDiscard || selected === null}
-                            onClick={() => {
-                              if (selected !== null) triggerAnimatedDiscard(selected);
-                            }}
-                          >
-                            <ArrowUpFromLine />
-                            Descartar
-                          </Button>
+                          {canDiscard && selected !== null && !dragState?.active && (
+                            <Button
+                              className="discard-reveal-btn"
+                              onClick={() => {
+                                if (selected !== null) triggerAnimatedDiscard(selected);
+                              }}
+                            >
+                              <ArrowUpFromLine />
+                              Descartar
+                            </Button>
+                          )}
                           <Button
                             variant="ghost"
                             onClick={() => {
