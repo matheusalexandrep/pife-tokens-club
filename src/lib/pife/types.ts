@@ -90,6 +90,7 @@ export type Room = {
   winner_id: string | null;
   revealed: number[][];
   updated_at: string;
+  server_now?: string;
   players: Player[];
 };
 

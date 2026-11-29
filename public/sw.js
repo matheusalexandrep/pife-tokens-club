@@ -1,4 +1,4 @@
-const CACHE_NAME = "pife-club-v2";
+const CACHE_NAME = "pife-club-v3";
 const PRECACHE_URLS = [
   "/manifest.webmanifest",
   "/favicon.svg",

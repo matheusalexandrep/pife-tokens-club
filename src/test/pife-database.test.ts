@@ -454,4 +454,62 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     expect(p1Drag?.hand_motion?.from_idx).toBe(4);
     expect(p1Drag?.hand).toEqual([]);
   });
+
+  it("auto-discards and passes turn automatically on server poll (pife_sync_room) when a player is AFK in discard phase", async () => {
+    const p1 = players[0]!;
+    const p2 = players[1]!;
+    const id = await fullRoom(2, 5, 1, 9);
+
+    const before = await state(p1, id);
+    const active = before.turn_id === p1.id ? p1 : p2;
+    const other = before.turn_id === p1.id ? p2 : p1;
+
+    // 10-card hand in discard phase: 3 melds + isolated 9♥ (34)
+    const riggedTen = [0, 1, 2, 17, 30, 43, 23, 24, 25, 34];
+    await sql.query(
+      "UPDATE public.lobby_members SET hand = $1::int[] WHERE lobby_id = $2::uuid AND user_id = $3::uuid",
+      [riggedTen, id, active.id],
+    );
+    await sql.query(
+      "UPDATE public.game_states SET phase = 'discard', discard = ARRAY[10], updated_at = now() - interval '35 seconds' WHERE lobby_id = $1::uuid",
+      [id],
+    );
+
+    // Nobody clicks timeout — simply polling pife_sync_room / pife_room advances the AFK turn!
+    await sql.query("SELECT public.pife_sync_room($1::uuid)", [id]);
+
+    const after = await state(active, id);
+    expect(after.turn_id).toBe(other.id);
+    expect(after.phase).toBe("draw");
+    expect(after.top_discard).toBe(34);
+    expect(after.players.find((pl) => pl.user_id === active.id)?.hand).toHaveLength(9);
+    expect(after.players.find((pl) => pl.user_id === active.id)?.hand).not.toContain(34);
+  });
+
+  it("waits for turn timer to expire and awards victory to the sole remaining player when the opponent leaves", async () => {
+    const p1 = players[0]!;
+    const p2 = players[1]!;
+    const id = await fullRoom(2, 5, 1, 9);
+
+    // p2 leaves, leaving only p1 in the room
+    await action(p2, "leave", id);
+    await sql.query(
+      "UPDATE public.lobby_members SET left_at = now() - interval '12 seconds' WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
+      [id, p2.id],
+    );
+
+    // Turn timer has NOT expired yet -> match is still playing waiting for the turn timer
+    const mid = await state(p1, id);
+    expect(mid.lobby.status).toBe("playing");
+    expect(mid.winner_id).toBeNull();
+
+    // Now the 30s turn timer expires -> sole remaining player p1 wins the match!
+    await sql.query(
+      "UPDATE public.game_states SET updated_at = now() - interval '35 seconds' WHERE lobby_id = $1::uuid",
+      [id],
+    );
+    const fin = await state(p1, id);
+    expect(fin.lobby.status).toBe("finished");
+    expect(fin.winner_id).toBe(p1.id);
+  });
 });

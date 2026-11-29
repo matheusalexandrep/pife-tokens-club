@@ -253,6 +253,149 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.pife_apply_turn_timeout(p_room uuid)
+RETURNS boolean
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  l public.lobbies;
+  g public.game_states;
+  x public.lobby_members;
+  h integer[];
+  d integer[];
+  shuffled integer[];
+  card integer;
+  drawn integer;
+  next_uid uuid;
+  present_active_cnt integer;
+  absent_cnt integer;
+  survivor_uid uuid;
+BEGIN
+  SELECT * INTO l FROM public.lobbies WHERE id = p_room FOR UPDATE;
+  IF l.id IS NULL OR l.status <> 'playing' THEN
+    RETURN false;
+  END IF;
+  SELECT * INTO g FROM public.game_states WHERE lobby_id = p_room;
+  IF g.lobby_id IS NULL OR g.phase = 'round_end' OR g.turn_id IS NULL THEN
+    RETURN false;
+  END IF;
+  IF g.updated_at > now() - interval '30 seconds' THEN
+    RETURN false;
+  END IF;
+
+  -- If someone left and only 1 active player remains present when turn time expires, award victory to the survivor
+  SELECT count(*) INTO present_active_cnt
+  FROM public.lobby_members
+  WHERE lobby_id = p_room
+    AND NOT abandoned
+    AND NOT eliminated
+    AND NOT waiting_next_match
+    AND NOT waiting_next_round
+    AND left_at IS NULL;
+
+  SELECT count(*) INTO absent_cnt
+  FROM public.lobby_members
+  WHERE lobby_id = p_room
+    AND NOT abandoned
+    AND NOT eliminated
+    AND NOT waiting_next_match
+    AND left_at IS NOT NULL;
+
+  IF present_active_cnt = 1 AND absent_cnt > 0 THEN
+    SELECT user_id INTO survivor_uid
+    FROM public.lobby_members
+    WHERE lobby_id = p_room
+      AND NOT abandoned
+      AND NOT eliminated
+      AND NOT waiting_next_match
+      AND NOT waiting_next_round
+      AND left_at IS NULL
+    ORDER BY seat
+    LIMIT 1;
+
+    UPDATE public.lobbies
+    SET status = 'finished', revision = revision + 1
+    WHERE id = p_room;
+
+    UPDATE public.game_states
+    SET
+      winner_id = survivor_uid,
+      round_winner_id = survivor_uid,
+      updated_at = now()
+    WHERE lobby_id = p_room;
+
+    RETURN true;
+  END IF;
+
+  SELECT * INTO x FROM public.lobby_members WHERE lobby_id = p_room AND user_id = g.turn_id;
+  IF x.user_id IS NULL THEN
+    RETURN false;
+  END IF;
+
+  h := x.hand;
+  d := g.discard;
+  card := NULL;
+
+  IF cardinality(h) > 0 THEN
+    card := public.pife_pick_unmatched_card(h);
+    IF card IS NOT NULL THEN
+      h := array_remove(h, card);
+      d := array_append(d, card);
+    END IF;
+  END IF;
+
+  IF g.phase = 'draw' THEN
+    IF cardinality(g.deck) = 0 AND cardinality(d) >= 2 THEN
+      SELECT array_agg(v ORDER BY random()) INTO shuffled
+      FROM unnest(d[1:cardinality(d) - 1]) v;
+      g.deck := coalesce(shuffled, '{}');
+      d := ARRAY[d[cardinality(d)]];
+    END IF;
+
+    IF cardinality(g.deck) > 0 THEN
+      drawn := g.deck[1];
+      g.deck := g.deck[2:cardinality(g.deck)];
+      h := array_append(h, drawn);
+    END IF;
+  END IF;
+
+  UPDATE public.lobby_members
+  SET hand = h, hand_motion = NULL
+  WHERE lobby_id = p_room AND user_id = g.turn_id;
+
+  SELECT user_id INTO next_uid
+  FROM public.lobby_members
+  WHERE lobby_id = p_room
+    AND NOT abandoned
+    AND NOT eliminated
+    AND NOT waiting_next_match
+    AND NOT waiting_next_round
+    AND user_id <> g.turn_id
+  ORDER BY (seat - x.seat + l.capacity) % l.capacity
+  LIMIT 1;
+
+  IF next_uid IS NULL THEN
+    next_uid := g.turn_id;
+  END IF;
+
+  UPDATE public.game_states
+  SET
+    deck = g.deck,
+    discard = d,
+    last_discard_by = CASE WHEN card IS NOT NULL THEN g.turn_id ELSE last_discard_by END,
+    turn_id = next_uid,
+    phase = 'draw',
+    updated_at = now()
+  WHERE lobby_id = p_room;
+
+  UPDATE public.lobbies
+  SET revision = revision + 1
+  WHERE id = p_room;
+
+  RETURN true;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION public.pife_sync_room(p_room uuid)
 RETURNS void
 LANGUAGE plpgsql
@@ -275,88 +418,83 @@ BEGIN
   SELECT * INTO g FROM public.game_states WHERE lobby_id = p_room;
 
   IF l.status = 'playing' AND g.lobby_id IS NOT NULL THEN
-    FOR x IN
-      SELECT *
-      FROM public.lobby_members
-      WHERE lobby_id = p_room
-        AND left_at IS NOT NULL
-        AND left_at <= now() - interval '10 seconds'
-        AND NOT abandoned
-        AND NOT eliminated
-        AND NOT waiting_next_match
-        AND NOT waiting_next_round
-      ORDER BY seat
-    LOOP
-      IF g.phase <> 'round_end' AND cardinality(x.hand) > 0 THEN
-        SELECT array_agg(v ORDER BY random()) INTO returned_cards
-        FROM unnest(x.hand) v;
-        g.deck := g.deck || coalesce(returned_cards, '{}');
-      END IF;
+    SELECT count(*) INTO active_cnt
+    FROM public.lobby_members
+    WHERE lobby_id = p_room
+      AND NOT abandoned
+      AND NOT eliminated
+      AND NOT waiting_next_match
+      AND NOT waiting_next_round
+      AND left_at IS NULL;
 
-      UPDATE public.lobby_members
-      SET waiting_next_round = true, hand = '{}'
-      WHERE lobby_id = p_room AND user_id = x.user_id;
-
-      IF g.last_discard_by = x.user_id THEN
-        g.last_discard_by := NULL;
-      END IF;
-
-      IF g.turn_id = x.user_id AND g.phase <> 'round_end' THEN
-        SELECT user_id INTO next_uid
+    -- Only move >10s leavers to waiting_next_round immediately when 2+ players remain present;
+    -- when only 1 player remains, wait for the turn timer (30s) to expire and award them the win.
+    IF active_cnt >= 2 THEN
+      FOR x IN
+        SELECT *
         FROM public.lobby_members
         WHERE lobby_id = p_room
-          AND NOT abandoned
-          AND NOT eliminated
-          AND NOT waiting_next_match
-          AND NOT waiting_next_round
-          AND user_id <> x.user_id
-        ORDER BY (seat - x.seat + l.capacity) % l.capacity
-        LIMIT 1;
-        g.turn_id := next_uid;
-        g.phase := 'draw';
-        g.updated_at := now();
-      END IF;
-
-      changed := true;
-    END LOOP;
-
-    IF changed THEN
-      SELECT count(*) INTO active_cnt
-      FROM public.lobby_members
-      WHERE lobby_id = p_room
-        AND NOT abandoned
-        AND NOT eliminated
-        AND NOT waiting_next_match
-        AND NOT waiting_next_round;
-
-      IF g.phase <> 'round_end' AND active_cnt = 1 THEN
-        SELECT user_id INTO next_uid
-        FROM public.lobby_members
-        WHERE lobby_id = p_room
+          AND left_at IS NOT NULL
+          AND left_at <= now() - interval '10 seconds'
           AND NOT abandoned
           AND NOT eliminated
           AND NOT waiting_next_match
           AND NOT waiting_next_round
         ORDER BY seat
-        LIMIT 1;
-        g.phase := 'round_end';
-        g.round_winner_id := next_uid;
-        g.updated_at := now();
+      LOOP
+        IF g.phase <> 'round_end' AND cardinality(x.hand) > 0 THEN
+          SELECT array_agg(v ORDER BY random()) INTO returned_cards
+          FROM unnest(x.hand) v;
+          g.deck := g.deck || coalesce(returned_cards, '{}');
+        END IF;
+
+        UPDATE public.lobby_members
+        SET waiting_next_round = true, hand = '{}'
+        WHERE lobby_id = p_room AND user_id = x.user_id;
+
+        IF g.last_discard_by = x.user_id THEN
+          g.last_discard_by := NULL;
+        END IF;
+
+        IF g.turn_id = x.user_id AND g.phase <> 'round_end' THEN
+          SELECT user_id INTO next_uid
+          FROM public.lobby_members
+          WHERE lobby_id = p_room
+            AND NOT abandoned
+            AND NOT eliminated
+            AND NOT waiting_next_match
+            AND NOT waiting_next_round
+            AND user_id <> x.user_id
+          ORDER BY (seat - x.seat + l.capacity) % l.capacity
+          LIMIT 1;
+          g.turn_id := next_uid;
+          g.phase := 'draw';
+          g.updated_at := now();
+        END IF;
+
+        changed := true;
+      END LOOP;
+
+      IF changed THEN
+        UPDATE public.game_states
+        SET
+          deck = g.deck,
+          last_discard_by = g.last_discard_by,
+          turn_id = g.turn_id,
+          phase = g.phase,
+          round_winner_id = g.round_winner_id,
+          updated_at = g.updated_at
+        WHERE lobby_id = p_room;
+
+        UPDATE public.lobbies
+        SET revision = revision + 1
+        WHERE id = p_room;
       END IF;
+    END IF;
 
-      UPDATE public.game_states
-      SET
-        deck = g.deck,
-        last_discard_by = g.last_discard_by,
-        turn_id = g.turn_id,
-        phase = g.phase,
-        round_winner_id = g.round_winner_id,
-        updated_at = g.updated_at
-      WHERE lobby_id = p_room;
-
-      UPDATE public.lobbies
-      SET revision = revision + 1
-      WHERE id = p_room;
+    -- Automatically execute AFK turn timeout (or sole-survivor win) on the server once 30s have elapsed
+    IF g.phase <> 'round_end' AND g.turn_id IS NOT NULL AND g.updated_at <= now() - interval '30 seconds' THEN
+      PERFORM public.pife_apply_turn_timeout(p_room);
     END IF;
   ELSIF l.status IN ('waiting', 'finished') THEN
     DELETE FROM public.lobby_members
@@ -646,7 +784,7 @@ BEGIN
     v_action := 'join';
   END IF;
 
-  IF p_action <> 'create' THEN
+  IF p_action NOT IN ('create', 'timeout') THEN
     PERFORM public.pife_sync_room(v_room);
   END IF;
 
@@ -928,61 +1066,9 @@ BEGIN
   END IF;
 
   IF v_action = 'timeout' THEN
-    IF g.updated_at > now() - interval '30 seconds' THEN
+    IF NOT public.pife_apply_turn_timeout(v_room) THEN
       RAISE EXCEPTION 'O jogador ainda tem tempo para jogar.';
     END IF;
-    SELECT * INTO x FROM public.lobby_members WHERE lobby_id = v_room AND user_id = g.turn_id;
-    h := x.hand;
-    d := g.discard;
-    card := NULL;
-
-    IF cardinality(h) > 0 THEN
-      card := public.pife_pick_unmatched_card(h);
-      IF card IS NOT NULL THEN
-        h := array_remove(h, card);
-        d := array_append(d, card);
-      END IF;
-    END IF;
-
-    IF g.phase = 'draw' THEN
-      IF cardinality(g.deck) = 0 AND cardinality(d) >= 2 THEN
-        SELECT array_agg(v ORDER BY random()) INTO candidate_hand
-        FROM unnest(d[1:cardinality(d) - 1]) v;
-        g.deck := coalesce(candidate_hand, '{}');
-        d := ARRAY[d[cardinality(d)]];
-      END IF;
-
-      IF cardinality(g.deck) > 0 THEN
-        candidate_card := g.deck[1];
-        g.deck := g.deck[2:cardinality(g.deck)];
-        h := array_append(h, candidate_card);
-      END IF;
-    END IF;
-
-    UPDATE public.lobby_members
-    SET hand = h
-    WHERE lobby_id = v_room AND user_id = g.turn_id;
-
-    SELECT user_id INTO next_uid
-    FROM public.lobby_members
-    WHERE lobby_id = v_room
-      AND NOT abandoned
-      AND NOT eliminated
-      AND NOT waiting_next_match
-      AND NOT waiting_next_round
-      AND user_id <> g.turn_id
-    ORDER BY (seat - x.seat + l.capacity) % l.capacity
-    LIMIT 1;
-    UPDATE public.game_states
-    SET
-      deck = g.deck,
-      discard = d,
-      last_discard_by = CASE WHEN card IS NOT NULL THEN g.turn_id ELSE last_discard_by END,
-      turn_id = next_uid,
-      phase = 'draw',
-      updated_at = now()
-    WHERE lobby_id = v_room;
-    UPDATE public.lobbies SET revision = revision + 1 WHERE id = v_room;
     RETURN v_room;
   END IF;
 
@@ -1324,6 +1410,7 @@ BEGIN
     'winner_id', g.winner_id,
     'revealed', g.revealed,
     'updated_at', g.updated_at,
+    'server_now', now(),
     'players', (
       SELECT coalesce(
         jsonb_agg(
