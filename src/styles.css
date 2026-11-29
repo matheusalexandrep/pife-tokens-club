@@ -1005,6 +1005,7 @@
 }
 .playing-card.card-draggable:hover:not(.selected):not(:disabled) {
   transform: translate3d(0, -8px, 12px);
+  z-index: 4;
 }
 .playing-card.card-draggable:active {
   cursor: grabbing;
@@ -1174,6 +1175,7 @@
 }
 .playing-card.selected {
   transform: translate3d(0, -18px, 24px) rotateX(6deg);
+  z-index: 6;
 }
 .playing-card.selected .card-3d-inner {
   box-shadow:
@@ -1308,10 +1310,91 @@
   display: flex;
   justify-content: center;
   gap: 7px;
-  min-height: 126px;
-  padding-top: 24px;
-  overflow-x: auto;
+  min-height: 154px;
+  padding-top: 52px;
+  overflow: visible;
   perspective: 1100px;
+}
+.hand-card-slot {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  z-index: 1;
+}
+.hand-card-slot:hover {
+  z-index: 5;
+}
+.hand-card-slot.is-selected {
+  z-index: 12;
+}
+@keyframes cardDiscardPillPop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+@keyframes cardDiscardPillPopEdge {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.card-discard-pill {
+  position: absolute;
+  top: -50px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in oklch, var(--primary) 82%, transparent);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow:
+    0 8px 18px oklch(0.05 0.01 160 / 0.58),
+    0 0 0 2px color-mix(in oklch, var(--primary) 26%, transparent);
+  animation: cardDiscardPillPop 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    filter 0.15s,
+    transform 0.15s;
+}
+.card-discard-pill:hover {
+  filter: brightness(1.08);
+  transform: translateX(-50%) translateY(-2px);
+}
+.card-discard-pill.align-left {
+  left: 0;
+  transform: none;
+  animation: cardDiscardPillPopEdge 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.card-discard-pill.align-left:hover {
+  transform: translateY(-2px);
+}
+.card-discard-pill.align-right {
+  left: auto;
+  right: 0;
+  transform: none;
+  animation: cardDiscardPillPopEdge 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.card-discard-pill.align-right:hover {
+  transform: translateY(-2px);
 }
 .table-controls {
   display: flex;
@@ -1957,7 +2040,8 @@
 }
 @media (max-width: 760px) {
   .content:has(.table-area) {
-    padding-top: 12px;
+    padding: 12px 10px 88px;
+    overflow-x: clip;
   }
   .content:has(.table-area) .game-header {
     margin-bottom: 12px;
@@ -2112,20 +2196,37 @@
     font-size: 11px;
   }
   .content:has(.table-area) .hand {
+    width: 100%;
+    max-width: 100%;
     justify-content: center;
-    min-height: 100px;
+    min-height: 124px;
     gap: 0;
     overflow: visible;
-    padding-top: 17px;
+    padding: 46px 2px 6px;
+  }
+  .content:has(.table-area) .card-discard-pill {
+    top: -46px;
+    height: 25px;
+    padding: 0 9px;
+    font-size: 10px;
   }
   .content:has(.table-area) .hand .playing-card {
-    width: 45px;
-    height: 74px;
+    width: clamp(38px, 11.4vw, 52px);
+    height: clamp(64px, 18.4vw, 84px);
+  }
+  .content:has(.table-area) .hand.is-ten-cards .playing-card {
+    width: clamp(36px, 10.6vw, 48px);
+    height: clamp(60px, 17vw, 78px);
   }
   .content:has(.table-area) .hand .card-corner {
     left: 2.5px;
     top: 3px;
     width: 11px;
+  }
+  .content:has(.table-area) .hand.is-ten-cards .card-corner {
+    left: 2px;
+    top: 2.5px;
+    width: 10px;
   }
   .content:has(.table-area) .hand .card-corner.bottom {
     left: auto;
@@ -2133,27 +2234,55 @@
     right: 2.5px;
     bottom: 3px;
   }
+  .content:has(.table-area) .hand.is-ten-cards .card-corner.bottom {
+    left: auto;
+    top: auto;
+    right: 2px;
+    bottom: 2.5px;
+  }
   .content:has(.table-area) .hand .card-rank {
     font-size: 11px;
+  }
+  .content:has(.table-area) .hand.is-ten-cards .card-rank {
+    font-size: 10px;
   }
   .content:has(.table-area) .hand .card-corner.is-ten .card-rank {
     font-size: 9.5px;
   }
+  .content:has(.table-area) .hand.is-ten-cards .card-corner.is-ten .card-rank {
+    font-size: 8.8px;
+  }
   .content:has(.table-area) .hand .card-corner-suit {
     font-size: 8.5px;
+  }
+  .content:has(.table-area) .hand.is-ten-cards .card-corner-suit {
+    font-size: 8px;
   }
   .content:has(.table-area) .hand .card-pip-field {
     inset: 12px 11px;
   }
+  .content:has(.table-area) .hand.is-ten-cards .card-pip-field {
+    inset: 11px 9px;
+  }
   .content:has(.table-area) .hand .card-pip {
     font-size: 8px;
+  }
+  .content:has(.table-area) .hand.is-ten-cards .card-pip {
+    font-size: 7.2px;
   }
   .content:has(.table-area) .hand .card-pip-field.rank-9 .card-pip,
   .content:has(.table-area) .hand .card-pip-field.rank-10 .card-pip {
     font-size: 7px;
   }
+  .content:has(.table-area) .hand.is-ten-cards .card-pip-field.rank-9 .card-pip,
+  .content:has(.table-area) .hand.is-ten-cards .card-pip-field.rank-10 .card-pip {
+    font-size: 6.4px;
+  }
   .content:has(.table-area) .hand .card-court-box {
     inset: 11px 10px;
+  }
+  .content:has(.table-area) .hand.is-ten-cards .card-court-box {
+    inset: 10px 9px;
   }
   .content:has(.table-area) .hand .card-court-pip {
     font-size: 6.5px;
@@ -2180,8 +2309,13 @@
     height: 24px;
     font-size: 12px;
   }
+  .content:has(.table-area) .hand .hand-card-slot + .hand-card-slot,
   .content:has(.table-area) .hand .playing-card + .playing-card {
-    margin-left: -9px;
+    margin-left: clamp(-10px, -1.6vw, -4px);
+  }
+  .content:has(.table-area) .hand.is-ten-cards .hand-card-slot + .hand-card-slot,
+  .content:has(.table-area) .hand.is-ten-cards .playing-card + .playing-card {
+    margin-left: clamp(-12px, -2.1vw, -6px);
   }
   .content:has(.table-area) .table-controls {
     margin-top: 9px;

@@ -86,17 +86,17 @@ describe("Empty lobby 1-minute countdown and visibility", () => {
     expect(isLobbyVisible(seeded, baseNow)).toBe(false);
   });
 
-  it("keeps a newly emptied lobby visible with a 1-minute countdown", () => {
+  it("dissolves/hides any empty lobby immediately", () => {
     const emptied = {
       status: "waiting",
       player_count: 0,
       host_id: null,
       created_at: "2026-11-28T11:50:00.000Z",
-      empty_since: "2026-11-28T11:59:35.000Z",
+      empty_since: "2026-11-28T11:59:55.000Z",
     };
-    expect(EMPTY_LOBBY_TTL_SECONDS).toBe(60);
-    expect(lobbyEmptyRemainingSeconds(emptied, baseNow)).toBe(35);
-    expect(isLobbyVisible(emptied, baseNow)).toBe(true);
+    expect(EMPTY_LOBBY_TTL_SECONDS).toBe(0);
+    expect(lobbyEmptyRemainingSeconds(emptied, baseNow)).toBe(0);
+    expect(isLobbyVisible(emptied, baseNow)).toBe(false);
   });
 
   it("hides an empty lobby once 60 seconds have passed", () => {

@@ -55,10 +55,12 @@ export const roomRevision = createServerFn({ method: "POST" })
              AND user_id = $2::uuid
              AND player_secret = $3::uuid
              AND NOT abandoned
-             AND last_seen_at < now() - interval '20 seconds'`,
+             AND left_at IS NULL
+             AND last_seen_at < now() - interval '5 seconds'`,
           [data.room, data.player_id, data.player_secret],
         );
       }
+      await sql.query("SELECT public.pife_sync_room($1::uuid)", [data.room]);
       const rows = (await sql.query(
         "SELECT revision, status, player_count FROM public.lobbies WHERE id = $1::uuid",
         [data.room],

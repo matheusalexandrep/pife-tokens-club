@@ -29,6 +29,7 @@ import { useLobbyUpdates } from "@/components/pife/realtime";
 import { publicLobbies, gameAction } from "@/lib/pife/game.functions";
 import {
   isLobbyVisible,
+  LEAVE_RETURN_GRACE_SECONDS,
   LOBBY_CAPACITIES,
   lobbyEmptyRemainingSeconds,
   lobbyLossPenalty,
@@ -80,11 +81,38 @@ function Index() {
   const [capacity, setCapacity] = useState("all");
   const [busy, setBusy] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [returnNotice, setReturnNotice] = useState<{
+    roomId: string;
+    roomName: string;
+    leftAt: number;
+  } | null>(null);
   const [localEmptySince, setLocalEmptySince] = useState<Record<string, string>>({});
   const previousCounts = useRef<Map<string, number>>(new Map());
   const act = useServerFn(gameAction);
   const navigate = useNavigate();
   const query = useQueryClient();
+
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem("pife_return_grace_v1");
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { roomId?: string; roomName?: string; leftAt?: number };
+      if (parsed.roomId && parsed.roomName && typeof parsed.leftAt === "number") {
+        // Keep visible for up to 2 minutes so the player can return within 10s (or rejoin for next round)
+        if (Date.now() - parsed.leftAt < 120_000) {
+          setReturnNotice({
+            roomId: parsed.roomId,
+            roomName: parsed.roomName,
+            leftAt: parsed.leftAt,
+          });
+        } else {
+          window.sessionStorage.removeItem("pife_return_grace_v1");
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
   useEffect(() => {
     const nowIso = new Date().toISOString();
@@ -131,13 +159,17 @@ function Index() {
     (r) => r.player_count === 0 && isLobbyVisible(r, now),
   );
 
+  const returnGraceLeft = returnNotice
+    ? Math.max(0, LEAVE_RETURN_GRACE_SECONDS - Math.floor((now - returnNotice.leftAt) / 1000))
+    : 0;
+
   useEffect(() => {
-    if (!hasEmptyCounting) return;
+    if (!hasEmptyCounting && returnGraceLeft <= 0) return;
     const timer = setInterval(() => {
       setNow(Date.now());
     }, 1000);
     return () => clearInterval(timer);
-  }, [hasEmptyCounting]);
+  }, [hasEmptyCounting, returnGraceLeft]);
 
   const rooms = enrichedRooms.filter(
     (r) =>
@@ -209,6 +241,52 @@ function Index() {
 
   return (
     <AppShell>
+      {returnNotice && (
+        <div className={`turn-banner mb-5 ${returnGraceLeft > 0 ? "is-urgent" : ""}`}>
+          <div className="turn-banner-main">
+            <span className="turn-banner-avatar" aria-hidden="true">
+              <Clock size={18} />
+            </span>
+            <div className="turn-banner-copy">
+              <span className="turn-banner-badge">
+                {returnGraceLeft > 0
+                  ? `Volte em até ${returnGraceLeft}s`
+                  : "Aguardando próxima rodada"}
+              </span>
+              <h2 className="turn-banner-title">Você saiu da mesa {returnNotice.roomName}</h2>
+              <p className="turn-banner-subtitle">
+                {returnGraceLeft > 0
+                  ? `Retorne nos próximos ${returnGraceLeft}s para continuar com suas cartas nesta rodada.`
+                  : "Passaram 10s — suas cartas voltaram ao monte, mas você ainda pode retornar e aguardar a próxima rodada."}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              size="sm"
+              disabled={busy === returnNotice.roomId}
+              onClick={() => joinRoom(returnNotice.roomId)}
+            >
+              Voltar para a mesa
+              <ArrowRight size={14} />
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setReturnNotice(null);
+                try {
+                  window.sessionStorage.removeItem("pife_return_grace_v1");
+                } catch {
+                  // Ignore storage errors
+                }
+              }}
+            >
+              Dispensar
+            </Button>
+          </div>
+        </div>
+      )}
       <section className="hero-band">
         <img
           className="hero-image"

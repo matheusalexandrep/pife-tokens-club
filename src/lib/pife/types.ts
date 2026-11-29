@@ -16,7 +16,8 @@ export type Lobby = {
   empty_since?: string | null;
 };
 
-export const EMPTY_LOBBY_TTL_SECONDS = 60;
+export const EMPTY_LOBBY_TTL_SECONDS = 0;
+export const LEAVE_RETURN_GRACE_SECONDS = 10;
 export const TURN_TIMEOUT_SECONDS = 30;
 export const TURN_WARNING_SECONDS = 15;
 export const TURN_CRITICAL_SECONDS = 10;
@@ -24,27 +25,31 @@ export const MIN_LOBBY_CAPACITY = 2;
 export const MAX_LOBBY_CAPACITY = 6;
 export const LOBBY_CAPACITIES = [2, 3, 4, 5, 6] as const;
 
-export function lobbyEmptyRemainingSeconds(
-  lobby: Pick<Lobby, "player_count" | "host_id" | "created_at" | "empty_since">,
+export function leaveReturnRemainingSeconds(
+  leftAt: string | null | undefined,
   nowMs = Date.now(),
 ): number | null {
+  if (!leftAt) return null;
+  const ts = Date.parse(leftAt);
+  if (Number.isNaN(ts)) return 0;
+  const elapsed = Math.floor((nowMs - ts) / 1000);
+  return Math.max(0, LEAVE_RETURN_GRACE_SECONDS - Math.max(0, elapsed));
+}
+
+export function lobbyEmptyRemainingSeconds(
+  lobby: Pick<Lobby, "player_count" | "host_id" | "created_at" | "empty_since">,
+  _nowMs = Date.now(),
+): number | null {
   if (lobby.player_count > 0) return null;
-  const rawTimestamp = lobby.empty_since ?? (lobby.host_id ? lobby.created_at : null);
-  if (!rawTimestamp) return 0;
-  const emptyAt = Date.parse(rawTimestamp);
-  if (Number.isNaN(emptyAt)) return 0;
-  const elapsedSeconds = Math.floor((nowMs - emptyAt) / 1000);
-  return Math.max(0, EMPTY_LOBBY_TTL_SECONDS - Math.max(0, elapsedSeconds));
+  return 0;
 }
 
 export function isLobbyVisible(
   lobby: Pick<Lobby, "status" | "player_count" | "host_id" | "created_at" | "empty_since">,
-  nowMs = Date.now(),
+  _nowMs = Date.now(),
 ): boolean {
   if (lobby.status === "finished") return false;
-  if (lobby.player_count > 0) return true;
-  const remaining = lobbyEmptyRemainingSeconds(lobby, nowMs);
-  return remaining !== null && remaining > 0;
+  return lobby.player_count > 0;
 }
 
 export type Player = {
@@ -55,6 +60,8 @@ export type Player = {
   points: number;
   eliminated?: boolean;
   waiting_next_match?: boolean;
+  waiting_next_round?: boolean;
+  left_at?: string | null;
   abandoned: boolean;
   card_count: number;
 };

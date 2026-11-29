@@ -137,17 +137,12 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     expect(finished.players.find((p) => p.user_id === opp.id)?.points).toBe(0);
   });
 
-  it("marks empty lobby with empty_since and removes it after 1 minute", async () => {
+  it("dissolves a lobby immediately when the last player leaves", async () => {
     const id = await makeRoom(2, 10, 1);
     const host = players[0];
     if (!host) throw new Error("Missing player");
 
     await action(host, "leave", id);
-    await sql.query(
-      "UPDATE public.lobbies SET empty_since = now() - interval '61 seconds' WHERE id = $1::uuid",
-      [id],
-    );
-    await sql.query("SELECT public.pife_cleanup_empty_lobbies()");
     const rows = (await sql.query("SELECT id FROM public.lobbies WHERE id = $1::uuid", [
       id,
     ])) as Array<{ id: string }>;
@@ -359,13 +354,14 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     }
   });
 
-  it("removes a mid-match leaver, returns their hand to the bottom of the deck, and skips to the next player", async () => {
+  it("gives a mid-match leaver 10s to return, otherwise moves them to waiting_next_round, returns hand to bottom of deck, skips turn, and dissolves lobby when empty", async () => {
     const id = await fullRoom(3, 5, 1);
     const all = [players[0]!, players[1]!, players[2]!];
     const before = await state(all[0]!, id);
     const leaver = all.find((pl) => pl.id === before.turn_id)!;
     const remaining = all.filter((pl) => pl.id !== leaver.id);
     const viewer = remaining[0]!;
+    const third = remaining[1]!;
 
     const leaverState = await state(leaver, id);
     const leaverHand = leaverState.players.find((pl) => pl.user_id === leaver.id)?.hand ?? [];
@@ -378,14 +374,33 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     const deckBefore = deckBeforeRows[0]?.deck ?? [];
     expect(deckBefore.length).toBeGreaterThan(0);
 
+    // 1. Leaver exits -> starts 10s grace window; returning immediately keeps their 9 cards!
     await action(leaver, "leave", id);
+    const duringGrace = await state(viewer, id);
+    const graceRow = duringGrace.players.find((pl) => pl.user_id === leaver.id);
+    expect(graceRow?.left_at).toBeTruthy();
+    expect(graceRow?.waiting_next_round).toBe(false);
+    expect(duringGrace.lobby.player_count).toBe(2);
+
+    // Returning within 10s restores full hand and clears left_at
+    const returned = await state(leaver, id);
+    const returnedRow = returned.players.find((pl) => pl.user_id === leaver.id);
+    expect(returnedRow?.left_at).toBeNull();
+    expect(returnedRow?.hand).toEqual(leaverHand);
+    expect(returned.lobby.player_count).toBe(3);
+
+    // 2. Leaver exits again and does NOT return within 10s
+    await action(leaver, "leave", id);
+    await sql.query(
+      "UPDATE public.lobby_members SET left_at = now() - interval '12 seconds' WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
+      [id, leaver.id],
+    );
 
     const after = await state(viewer, id);
-    // Removed completely from match & lobby
-    expect(after.lobby.player_count).toBe(2);
-    expect(after.players.map((pl) => pl.user_id)).not.toContain(leaver.id);
-    expect(after.players).toHaveLength(2);
-    // Turn skipped to one of the remaining players in draw phase
+    const leaverAfter = after.players.find((pl) => pl.user_id === leaver.id);
+    expect(leaverAfter?.waiting_next_round).toBe(true);
+    expect(leaverAfter?.card_count).toBe(0);
+    // Turn skipped to one of the remaining active players in draw phase
     expect(after.turn_id).not.toBe(leaver.id);
     expect(remaining.map((pl) => pl.id)).toContain(after.turn_id);
     expect(after.phase).toBe("draw");
@@ -401,5 +416,13 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     expect([...deckAfter.slice(deckBefore.length)].sort((a, b) => a - b)).toEqual(
       [...leaverHand].sort((a, b) => a - b),
     );
+
+    // 3. When remaining players also leave, nobody is left -> lobby dissolved immediately
+    await action(viewer, "leave", id);
+    await action(third, "leave", id);
+    const lobbyRows = (await sql.query("SELECT id FROM public.lobbies WHERE id = $1::uuid", [
+      id,
+    ])) as Array<{ id: string }>;
+    expect(lobbyRows).toHaveLength(0);
   });
 });
