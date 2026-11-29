@@ -65,6 +65,7 @@ import {
   playerDisplayName,
   playerInitials,
   tokenFormat,
+  TURN_CRITICAL_SECONDS,
   TURN_TIMEOUT_SECONDS,
   TURN_WARNING_SECONDS,
 } from "@/lib/pife/types";
@@ -715,6 +716,82 @@ function GameRoom() {
       lastCountdownTickKey.current = null;
     }
   }, [countdownTickKey, seconds, soundOn]);
+
+  const autoTimeoutKey =
+    room?.lobby.status === "playing" &&
+    room.phase !== "round_end" &&
+    seconds === 0 &&
+    !own?.abandoned &&
+    !ownEliminated &&
+    !ownWaiting
+      ? `${room.updated_at}:${room.turn_id}`
+      : null;
+  const autoTimeoutAttemptedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!autoTimeoutKey || !player || !room) {
+      autoTimeoutAttemptedRef.current = null;
+      return;
+    }
+    if (autoTimeoutAttemptedRef.current === autoTimeoutKey) return;
+
+    let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    const initialDelay = myTurn ? 600 : 2200;
+
+    const runAutoTimeout = async (attempt: number) => {
+      if (cancelled) return;
+      autoTimeoutAttemptedRef.current = autoTimeoutKey;
+      try {
+        await act({
+          data: {
+            action: "timeout",
+            room: roomId,
+            player_id: player.id,
+            player_secret: player.secret,
+          },
+        });
+        if (cancelled) return;
+        if (myTurn) {
+          if (soundOn) {
+            playCardDiscardSound();
+            if (room.phase === "draw") {
+              setTimeout(() => playCardDrawSound(), 140);
+            }
+          }
+          toast.info(
+            room.phase === "draw"
+              ? "Tempo esgotado! Uma carta sem combinação foi descartada e uma nova foi puxada do monte."
+              : "Tempo esgotado! Uma carta sem combinação foi descartada automaticamente.",
+          );
+        }
+        await Promise.all([
+          query.invalidateQueries({ queryKey: ["room", roomId] }),
+          query.invalidateQueries({ queryKey: ["lobbies"] }),
+        ]);
+      } catch (e) {
+        if (cancelled) return;
+        const msg = e instanceof Error ? e.message : "";
+        if (attempt === 0 && msg.toLowerCase().includes("ainda tem tempo")) {
+          retryTimer = setTimeout(() => {
+            void runAutoTimeout(1);
+          }, 1200);
+        } else {
+          await query.invalidateQueries({ queryKey: ["room", roomId] });
+        }
+      }
+    };
+
+    const timer = setTimeout(() => {
+      void runAutoTimeout(0);
+    }, initialDelay);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      if (retryTimer) clearTimeout(retryTimer);
+    };
+  }, [act, autoTimeoutKey, myTurn, player, query, room, roomId, soundOn]);
 
   const tableSeats = room
     ? buildOrderedTableSeats(room.players, room.lobby.capacity, room.lobby.status, player?.id)
@@ -1587,18 +1664,32 @@ function GameRoom() {
                   <>
                     <div
                       className={`turn-banner ${
-                        myTurn && !own?.abandoned && !ownEliminated && !ownWaiting
-                          ? "is-my-turn"
-                          : canStealWin
-                            ? "is-urgent"
-                            : ""
+                        myTurn &&
+                        !own?.abandoned &&
+                        !ownEliminated &&
+                        !ownWaiting &&
+                        seconds > 0 &&
+                        seconds <= TURN_CRITICAL_SECONDS
+                          ? "is-time-critical"
+                          : myTurn && !own?.abandoned && !ownEliminated && !ownWaiting
+                            ? "is-my-turn"
+                            : canStealWin
+                              ? "is-urgent"
+                              : ""
                       }`}
                       role="status"
                       aria-live="polite"
                     >
                       <div className="turn-banner-main">
                         <span className="turn-banner-avatar" aria-hidden="true">
-                          {readyToWin || canStealWin ? (
+                          {myTurn &&
+                          !own?.abandoned &&
+                          !ownEliminated &&
+                          !ownWaiting &&
+                          seconds > 0 &&
+                          seconds <= TURN_CRITICAL_SECONDS ? (
+                            <BellRing size={20} />
+                          ) : readyToWin || canStealWin ? (
                             <Sparkles size={20} />
                           ) : myTurn && !own?.abandoned && !ownEliminated && !ownWaiting ? (
                             <BellRing size={20} />
@@ -1614,13 +1705,15 @@ function GameRoom() {
                                 ? "Fila de espera"
                                 : ownEliminated
                                   ? "Eliminado"
-                                  : readyToWin
-                                    ? "Pronto para bater"
-                                    : canStealWin && !myTurn
-                                      ? "Bata com a lixeira"
-                                      : myTurn
-                                        ? "É a sua vez"
-                                        : "Jogando agora"}
+                                  : myTurn && seconds > 0 && seconds <= TURN_CRITICAL_SECONDS
+                                    ? `Tempo acabando! (${seconds}s)`
+                                    : readyToWin
+                                      ? "Pronto para bater"
+                                      : canStealWin && !myTurn
+                                        ? "Bata com a lixeira"
+                                        : myTurn
+                                          ? "É a sua vez"
+                                          : "Jogando agora"}
                           </span>
                           <h2 className="turn-banner-title">
                             {own?.abandoned
@@ -1662,7 +1755,7 @@ function GameRoom() {
                       </div>
                       <span
                         className={`turn-timer-pill ${
-                          seconds <= 5
+                          seconds <= TURN_CRITICAL_SECONDS
                             ? "is-critical"
                             : seconds <= TURN_WARNING_SECONDS
                               ? "is-warning"

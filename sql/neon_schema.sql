@@ -136,6 +136,111 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.pife_pick_unmatched_card(cards integer[])
+RETURNS integer
+LANGUAGE plpgsql
+IMMUTABLE
+AS $$
+DECLARE
+  n integer := cardinality(cards);
+  i integer;
+  j integer;
+  k integer;
+  ci integer;
+  cj integer;
+  ri integer;
+  si integer;
+  rj integer;
+  sj integer;
+  score integer;
+  best_card integer;
+  best_score integer := 2147483647;
+  in_meld boolean;
+  has_earlier_dup boolean;
+  rem integer[];
+BEGIN
+  IF n IS NULL OR n = 0 THEN
+    RETURN NULL;
+  END IF;
+  IF n = 1 THEN
+    RETURN cards[1];
+  END IF;
+
+  FOR i IN 1..n LOOP
+    ci := cards[i];
+    ri := (ci % 52) % 13 + 1;
+    si := (ci % 52) / 13;
+    score := 0;
+
+    IF n = 10 THEN
+      rem := array_remove(cards, ci);
+      IF public.winning_groups(rem, false) IS NOT NULL THEN
+        RETURN ci;
+      END IF;
+    END IF;
+
+    in_meld := false;
+    FOR j IN 1..n LOOP
+      IF j = i THEN
+        CONTINUE;
+      END IF;
+      FOR k IN (j + 1)..n LOOP
+        IF k = i THEN
+          CONTINUE;
+        END IF;
+        IF public.valid_meld(ARRAY[ci, cards[j], cards[k]]) THEN
+          in_meld := true;
+          EXIT;
+        END IF;
+      END LOOP;
+      IF in_meld THEN
+        EXIT;
+      END IF;
+    END LOOP;
+
+    IF in_meld THEN
+      score := score + 100;
+    END IF;
+
+    has_earlier_dup := false;
+    FOR j IN 1..n LOOP
+      IF j = i THEN
+        CONTINUE;
+      END IF;
+      cj := cards[j];
+      rj := (cj % 52) % 13 + 1;
+      sj := (cj % 52) / 13;
+
+      IF ri = rj AND si = sj THEN
+        IF j < i THEN
+          has_earlier_dup := true;
+        END IF;
+        score := score - 8;
+      ELSIF ri = rj AND si <> sj THEN
+        score := score + 14;
+      ELSIF si = sj THEN
+        IF abs(ri - rj) = 1 OR (ri = 1 AND rj = 13) OR (ri = 13 AND rj = 1) THEN
+          score := score + 15;
+        ELSIF abs(ri - rj) = 2 OR (ri = 1 AND rj = 12) OR (ri = 12 AND rj = 1) THEN
+          score := score + 6;
+        END IF;
+      END IF;
+    END LOOP;
+
+    IF has_earlier_dup THEN
+      score := score - 35;
+    END IF;
+
+    IF score < best_score THEN
+      best_score := score;
+      best_card := ci;
+    END IF;
+  END LOOP;
+
+  RETURN best_card;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION public.pife_cleanup_empty_lobbies()
 RETURNS integer
 LANGUAGE plpgsql
@@ -605,15 +710,37 @@ BEGIN
       RAISE EXCEPTION 'O jogador ainda tem tempo para jogar.';
     END IF;
     SELECT * INTO x FROM public.lobby_members WHERE lobby_id = v_room AND user_id = g.turn_id;
-    IF g.phase = 'discard' AND cardinality(x.hand) > 0 THEN
-      card := x.hand[cardinality(x.hand)];
-      UPDATE public.lobby_members
-      SET hand = array_remove(hand, card)
-      WHERE lobby_id = v_room AND user_id = g.turn_id;
-      UPDATE public.game_states
-      SET discard = array_append(discard, card), last_discard_by = g.turn_id
-      WHERE lobby_id = v_room;
+    h := x.hand;
+    d := g.discard;
+    card := NULL;
+
+    IF cardinality(h) > 0 THEN
+      card := public.pife_pick_unmatched_card(h);
+      IF card IS NOT NULL THEN
+        h := array_remove(h, card);
+        d := array_append(d, card);
+      END IF;
     END IF;
+
+    IF g.phase = 'draw' THEN
+      IF cardinality(g.deck) = 0 AND cardinality(d) >= 2 THEN
+        SELECT array_agg(v ORDER BY random()) INTO candidate_hand
+        FROM unnest(d[1:cardinality(d) - 1]) v;
+        g.deck := coalesce(candidate_hand, '{}');
+        d := ARRAY[d[cardinality(d)]];
+      END IF;
+
+      IF cardinality(g.deck) > 0 THEN
+        candidate_card := g.deck[1];
+        g.deck := g.deck[2:cardinality(g.deck)];
+        h := array_append(h, candidate_card);
+      END IF;
+    END IF;
+
+    UPDATE public.lobby_members
+    SET hand = h
+    WHERE lobby_id = v_room AND user_id = g.turn_id;
+
     SELECT user_id INTO next_uid
     FROM public.lobby_members
     WHERE lobby_id = v_room
@@ -624,7 +751,13 @@ BEGIN
     ORDER BY (seat - x.seat + l.capacity) % l.capacity
     LIMIT 1;
     UPDATE public.game_states
-    SET turn_id = next_uid, phase = 'draw', updated_at = now()
+    SET
+      deck = g.deck,
+      discard = d,
+      last_discard_by = CASE WHEN card IS NOT NULL THEN g.turn_id ELSE last_discard_by END,
+      turn_id = next_uid,
+      phase = 'draw',
+      updated_at = now()
     WHERE lobby_id = v_room;
     UPDATE public.lobbies SET revision = revision + 1 WHERE id = v_room;
     RETURN v_room;

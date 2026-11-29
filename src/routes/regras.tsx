@@ -58,9 +58,11 @@ function Rules() {
           <h2 className="text-foreground text-lg mb-3">03 · A sua vez</h2>
           <p>
             Compre uma carta do monte ou pegue a última carta da lixeira. Organize sua mão, descarte
-            uma carta e passe a vez. Você tem 30 segundos (com aviso sonoro nos 15 segundos finais);
-            depois disso, outro jogador pode passar seu turno. Uma queda de conexão não remove você
-            da partida.
+            uma carta e passe a vez. Você tem 30 segundos (com aviso sonoro nos 15 segundos finais,
+            ficando mais intenso nos últimos 10s); se o tempo acabar, uma carta da sua mão que não
+            combina com o jogo é descartada automaticamente, uma nova é puxada do monte (se ainda
+            não tiver comprado) e a vez passa adiante. Uma queda de conexão não remove você da
+            partida.
           </p>
         </section>
         <section>

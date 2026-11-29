@@ -151,9 +151,42 @@ export function playTurnChime(urgent = false): void {
   }
 }
 
+function playUrgentPulse(
+  ctx: AudioContext,
+  freq: number,
+  endFreq: number,
+  startAt: number,
+  duration: number,
+  peakGain: number,
+  aggressive: boolean,
+) {
+  const osc = ctx.createOscillator();
+  const filter = ctx.createBiquadFilter();
+  const gain = ctx.createGain();
+
+  osc.type = aggressive ? "sawtooth" : "triangle";
+  osc.frequency.setValueAtTime(freq, startAt);
+  osc.frequency.exponentialRampToValueAtTime(endFreq, startAt + duration);
+
+  filter.type = "lowpass";
+  filter.frequency.setValueAtTime(aggressive ? 2400 : 1400, startAt);
+  filter.Q.setValueAtTime(aggressive ? 2.8 : 1.2, startAt);
+
+  gain.gain.setValueAtTime(0.0001, startAt);
+  gain.gain.linearRampToValueAtTime(peakGain, startAt + 0.006);
+  gain.gain.exponentialRampToValueAtTime(0.0001, startAt + duration);
+
+  osc.connect(filter);
+  filter.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(startAt);
+  osc.stop(startAt + duration + 0.015);
+}
+
 /**
- * Plays a light, percussive wooden-tick countdown alert (distinct from the melodic turn chimes)
- * during the final 15 seconds of a player's turn.
+ * Plays a countdown alert during the final 15 seconds of a player's turn:
+ * - 15s..11s: light percussive wooden-tick
+ * - 10s..1s: progressively more aggressive, urgent double-pulse alarm
  */
 export function playCountdownTick(secondsLeft: number): void {
   const ctx = getAudioContext();
@@ -162,22 +195,48 @@ export function playCountdownTick(secondsLeft: number): void {
     void ctx.resume().catch(() => {});
   }
   const now = ctx.currentTime + 0.005;
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  const finalFive = secondsLeft <= 5;
 
-  osc.type = "triangle";
-  osc.frequency.setValueAtTime(finalFive ? 620 : 480, now);
-  osc.frequency.exponentialRampToValueAtTime(finalFive ? 410 : 320, now + 0.055);
+  if (secondsLeft > 10) {
+    // 15s..11s: gentle wooden tick
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(480, now);
+    osc.frequency.exponentialRampToValueAtTime(320, now + 0.055);
 
-  gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.linearRampToValueAtTime(finalFive ? 0.055 : 0.04, now + 0.006);
-  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.065);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.04, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.065);
 
-  osc.connect(gain);
-  gain.connect(ctx.destination);
-  osc.start(now);
-  osc.stop(now + 0.075);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.075);
+    return;
+  }
+
+  // 10s..1s: aggressive escalating urgent pulse
+  const clamped = Math.max(1, Math.min(10, secondsLeft));
+  const intensity = (11 - clamped) / 10; // 0.1 at 10s -> 1.0 at 1s
+  const baseFreq = 720 + intensity * 360;
+  const endFreq = baseFreq * 0.72;
+  const peak = 0.085 + intensity * 0.055; // 0.09 -> 0.14
+  const isFinalFive = clamped <= 5;
+
+  // Primary sharp pulse
+  playUrgentPulse(ctx, baseFreq, endFreq, now, isFinalFive ? 0.09 : 0.075, peak, true);
+
+  // Urgent second beat inside the same second (faster and punchier as time runs out)
+  const echoDelay = isFinalFive ? 0.13 : 0.17;
+  playUrgentPulse(
+    ctx,
+    baseFreq * (isFinalFive ? 1.18 : 1.08),
+    endFreq * 1.05,
+    now + echoDelay,
+    isFinalFive ? 0.095 : 0.07,
+    peak * (isFinalFive ? 0.95 : 0.72),
+    true,
+  );
 }
 
 /**

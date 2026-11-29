@@ -319,4 +319,43 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     ])) as Array<{ id: string }>;
     expect(rows).toHaveLength(0);
   });
+
+  it("discards an unmatched card and draws from the deck automatically on timeout", async () => {
+    const p1 = players[0]!;
+    const p2 = players[1]!;
+    const id = await fullRoom(2, 5, 1, 9);
+
+    const before = await state(p1, id);
+    const active = before.turn_id === p1.id ? p1 : p2;
+    const other = before.turn_id === p1.id ? p2 : p1;
+
+    // A-2-3♣ (0,1,2) + 5♦/5♥/5♠ (17,30,43) + J♦/Q♦ (23,24) + isolated 9♥ (34)
+    const riggedHand = [0, 1, 2, 17, 30, 43, 23, 24, 34];
+    const riggedDeck = [50, 51, 60, 61];
+    await sql.query(
+      "UPDATE public.lobby_members SET hand = $1::int[] WHERE lobby_id = $2::uuid AND user_id = $3::uuid",
+      [riggedHand, id, active.id],
+    );
+    await sql.query(
+      "UPDATE public.game_states SET phase = 'draw', deck = $1::int[], discard = ARRAY[10], updated_at = now() - interval '35 seconds' WHERE lobby_id = $2::uuid",
+      [riggedDeck, id],
+    );
+
+    await action(other, "timeout", id);
+
+    const after = await state(active, id);
+    expect(after.turn_id).toBe(other.id);
+    expect(after.phase).toBe("draw");
+    expect(after.top_discard).toBe(34);
+    expect(after.last_discard_by).toBe(active.id);
+    expect(after.deck_count).toBe(riggedDeck.length - 1);
+
+    const activeRow = after.players.find((pl) => pl.user_id === active.id);
+    expect(activeRow?.hand).toHaveLength(9);
+    expect(activeRow?.hand).not.toContain(34);
+    expect(activeRow?.hand).toContain(50);
+    for (const kept of [0, 1, 2, 17, 30, 43, 23, 24]) {
+      expect(activeRow?.hand).toContain(kept);
+    }
+  });
 });

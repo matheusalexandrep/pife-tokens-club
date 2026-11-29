@@ -1153,6 +1153,43 @@
     0 0 0 3px color-mix(in oklch, var(--gold) 28%, transparent),
     0 12px 30px color-mix(in oklch, var(--gold) 18%, transparent);
 }
+@keyframes turnBannerCriticalPulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 3px color-mix(in oklch, var(--destructive) 45%, transparent),
+      0 12px 32px color-mix(in oklch, var(--destructive) 28%, transparent);
+    transform: translateY(0);
+  }
+  50% {
+    box-shadow:
+      0 0 0 7px color-mix(in oklch, var(--destructive) 65%, transparent),
+      0 16px 40px color-mix(in oklch, var(--destructive) 45%, transparent);
+    transform: translateY(-1px);
+  }
+}
+.turn-banner.is-time-critical {
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--destructive) 26%, var(--card)),
+    color-mix(in oklch, var(--destructive) 12%, var(--background))
+  );
+  border-color: var(--destructive);
+  animation: turnBannerCriticalPulse 0.72s ease-in-out infinite;
+}
+.turn-banner.is-time-critical .turn-banner-avatar {
+  background: color-mix(in oklch, var(--destructive) 26%, var(--secondary));
+  border-color: var(--destructive);
+  color: var(--destructive);
+}
+.turn-banner.is-time-critical .turn-banner-avatar svg {
+  animation: bellRingShake 0.55s ease-in-out infinite;
+}
+.turn-banner.is-time-critical .turn-banner-badge {
+  background: color-mix(in oklch, var(--destructive) 26%, transparent);
+  color: var(--destructive);
+  border-color: color-mix(in oklch, var(--destructive) 65%, transparent);
+}
 .turn-banner-main {
   display: flex;
   align-items: center;
@@ -1252,16 +1289,18 @@
   0%,
   100% {
     transform: scale(1);
+    box-shadow: 0 0 0 0 color-mix(in oklch, var(--destructive) 45%, transparent);
   }
   50% {
-    transform: scale(1.06);
+    transform: scale(1.1);
+    box-shadow: 0 0 0 6px color-mix(in oklch, var(--destructive) 0%, transparent);
   }
 }
 .turn-timer-pill.is-critical {
   border-color: var(--destructive);
   color: var(--destructive);
-  background: color-mix(in oklch, var(--destructive) 14%, var(--background));
-  animation: timerUrgentPulse 0.85s ease-in-out infinite;
+  background: color-mix(in oklch, var(--destructive) 22%, var(--background));
+  animation: timerUrgentPulse 0.62s ease-in-out infinite;
 }
 @keyframes turnAlertPop {
   0% {
