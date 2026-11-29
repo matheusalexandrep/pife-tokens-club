@@ -36,11 +36,29 @@ export const publicLobbies = createServerFn({ method: "GET" }).handler(async () 
 });
 
 export const roomRevision = createServerFn({ method: "POST" })
-  .inputValidator(z.object({ room: z.string().uuid() }))
+  .inputValidator(
+    z.object({
+      room: z.string().uuid(),
+      player_id: z.string().uuid().optional(),
+      player_secret: z.string().uuid().optional(),
+    }),
+  )
   .handler(async ({ data }) => {
     const { getNeonSql } = await import("@/lib/db/neon.server");
     try {
       const sql = getNeonSql();
+      if (data.player_id && data.player_secret) {
+        await sql.query(
+          `UPDATE public.lobby_members
+           SET last_seen_at = now()
+           WHERE lobby_id = $1::uuid
+             AND user_id = $2::uuid
+             AND player_secret = $3::uuid
+             AND NOT abandoned
+             AND last_seen_at < now() - interval '20 seconds'`,
+          [data.room, data.player_id, data.player_secret],
+        );
+      }
       const rows = (await sql.query(
         "SELECT revision, status, player_count FROM public.lobbies WHERE id = $1::uuid",
         [data.room],

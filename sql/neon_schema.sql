@@ -33,12 +33,16 @@ CREATE TABLE IF NOT EXISTS public.lobby_members (
   eliminated boolean NOT NULL DEFAULT false,
   waiting_next_match boolean NOT NULL DEFAULT false,
   abandoned boolean NOT NULL DEFAULT false,
+  last_seen_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (lobby_id, user_id),
   UNIQUE (lobby_id, seat)
 );
 
 ALTER TABLE public.lobby_members
   ADD COLUMN IF NOT EXISTS waiting_next_match boolean NOT NULL DEFAULT false;
+
+ALTER TABLE public.lobby_members
+  ADD COLUMN IF NOT EXISTS last_seen_at timestamptz NOT NULL DEFAULT now();
 
 CREATE TABLE IF NOT EXISTS public.game_states (
   lobby_id uuid PRIMARY KEY REFERENCES public.lobbies(id) ON DELETE CASCADE,
@@ -154,6 +158,33 @@ BEGIN
         FROM public.game_states g
         WHERE g.lobby_id = l.id
           AND g.updated_at <= now() - interval '5 minutes'
+      )
+    )
+    OR (
+      l.status = 'waiting'
+      AND l.created_at <= now() - interval '5 minutes'
+      AND NOT EXISTS (
+        SELECT 1
+        FROM public.lobby_members m
+        WHERE m.lobby_id = l.id
+          AND NOT m.abandoned
+          AND m.last_seen_at > now() - interval '5 minutes'
+      )
+    )
+    OR (
+      l.status = 'playing'
+      AND EXISTS (
+        SELECT 1
+        FROM public.game_states g
+        WHERE g.lobby_id = l.id
+          AND g.updated_at <= now() - interval '15 minutes'
+      )
+      AND NOT EXISTS (
+        SELECT 1
+        FROM public.lobby_members m
+        WHERE m.lobby_id = l.id
+          AND NOT m.abandoned
+          AND m.last_seen_at > now() - interval '15 minutes'
       )
     );
   GET DIAGNOSTICS removed = ROW_COUNT;
@@ -383,6 +414,10 @@ BEGIN
     RAISE EXCEPTION 'Você não participa desta sala.';
   END IF;
 
+  UPDATE public.lobby_members
+  SET last_seen_at = now()
+  WHERE lobby_id = v_room AND user_id = p_player_id;
+
   IF v_action = 'start' THEN
     IF l.host_id <> p_player_id OR l.status <> 'waiting' THEN
       RAISE EXCEPTION 'Somente o anfitrião pode iniciar.';
@@ -497,6 +532,10 @@ BEGIN
       SET abandoned = true, hand = '{}'
       WHERE lobby_id = v_room AND user_id = p_player_id;
 
+      SELECT count(*) INTO new_count
+      FROM public.lobby_members
+      WHERE lobby_id = v_room AND NOT abandoned;
+
       SELECT count(*) INTO cnt
       FROM public.lobby_members
       WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated AND NOT waiting_next_match;
@@ -507,10 +546,16 @@ BEGIN
         WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated AND NOT waiting_next_match
         ORDER BY seat
         LIMIT 1;
-        UPDATE public.lobbies SET status = 'finished', revision = revision + 1 WHERE id = v_room;
-        UPDATE public.game_states
-        SET winner_id = next_uid, updated_at = now()
-        WHERE lobby_id = v_room;
+        IF new_count = 0 THEN
+          DELETE FROM public.lobbies WHERE id = v_room;
+        ELSE
+          UPDATE public.lobbies
+          SET status = 'finished', player_count = new_count, revision = revision + 1
+          WHERE id = v_room;
+          UPDATE public.game_states
+          SET winner_id = next_uid, updated_at = now()
+          WHERE lobby_id = v_room;
+        END IF;
       ELSE
         IF g.turn_id = p_player_id AND g.phase <> 'round_end' THEN
           SELECT user_id INTO next_uid
@@ -522,7 +567,9 @@ BEGIN
           SET turn_id = next_uid, phase = 'draw', updated_at = now()
           WHERE lobby_id = v_room;
         END IF;
-        UPDATE public.lobbies SET revision = revision + 1 WHERE id = v_room;
+        UPDATE public.lobbies
+        SET player_count = new_count, revision = revision + 1
+        WHERE id = v_room;
       END IF;
     END IF;
     RETURN v_room;

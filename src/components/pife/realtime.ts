@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { roomRevision } from "@/lib/pife/game.functions";
+import { usePlayer } from "./player-context";
 
 export function useLobbyUpdates(room?: string) {
   const query = useQueryClient();
   const checkRevision = useServerFn(roomRevision);
+  const { player } = usePlayer();
   const [connected, setConnected] = useState(true);
   const lastRevision = useRef<string | null>(null);
 
@@ -29,7 +31,12 @@ export function useLobbyUpdates(room?: string) {
         return;
       }
       try {
-        const info = await checkRevision({ data: { room } });
+        const info = await checkRevision({
+          data: {
+            room,
+            ...(player ? { player_id: player.id, player_secret: player.secret } : {}),
+          },
+        });
         if (!active) return;
         setConnected(true);
         const signature = info ? `${info.revision}:${info.status}:${info.player_count}` : "missing";
@@ -65,7 +72,7 @@ export function useLobbyUpdates(room?: string) {
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("focus", onFocus);
     };
-  }, [checkRevision, query, room]);
+  }, [checkRevision, player, query, room]);
 
   return connected;
 }

@@ -292,4 +292,31 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     expect((a23 as Array<{ ok: boolean }>)[0]?.ok).toBe(true);
     expect((ka2 as Array<{ ok: boolean }>)[0]?.ok).toBe(false);
   });
+
+  it("decrements player_count when abandoning a playing match and purges inactive ghost rooms", async () => {
+    const id = await fullRoom(3, 5, 1);
+    const p1 = players[0];
+    const p2 = players[1];
+    if (!p1 || !p2) throw new Error("Missing players");
+
+    // p1 abandons active 3-player game -> player_count drops from 3 to 2 immediately
+    await action(p1, "leave", id);
+    const mid = await state(p2, id);
+    expect(mid.lobby.player_count).toBe(2);
+
+    // Simulate remaining players closing their browsers for 16 minutes -> ghost room is purged
+    await sql.query(
+      "UPDATE public.game_states SET updated_at = now() - interval '16 minutes' WHERE lobby_id = $1::uuid",
+      [id],
+    );
+    await sql.query(
+      "UPDATE public.lobby_members SET last_seen_at = now() - interval '16 minutes' WHERE lobby_id = $1::uuid",
+      [id],
+    );
+    await sql.query("SELECT public.pife_cleanup_empty_lobbies()");
+    const rows = (await sql.query("SELECT id FROM public.lobbies WHERE id = $1::uuid", [
+      id,
+    ])) as Array<{ id: string }>;
+    expect(rows).toHaveLength(0);
+  });
 });
