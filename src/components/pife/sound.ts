@@ -61,8 +61,63 @@ function playSoftNote(
   osc.stop(startAt + duration + 0.02);
 }
 
+function playBellVoice(
+  ctx: AudioContext,
+  freq: number,
+  startAt: number,
+  duration: number,
+  peakGain: number,
+) {
+  const fundamental = ctx.createOscillator();
+  const overtone = ctx.createOscillator();
+  const fundGain = ctx.createGain();
+  const overGain = ctx.createGain();
+
+  fundamental.type = "sine";
+  fundamental.frequency.setValueAtTime(freq, startAt);
+
+  overtone.type = "triangle";
+  overtone.frequency.setValueAtTime(freq * 2, startAt);
+
+  fundGain.gain.setValueAtTime(0.0001, startAt);
+  fundGain.gain.linearRampToValueAtTime(peakGain, startAt + 0.012);
+  fundGain.gain.exponentialRampToValueAtTime(0.0001, startAt + duration);
+
+  overGain.gain.setValueAtTime(0.0001, startAt);
+  overGain.gain.linearRampToValueAtTime(peakGain * 0.28, startAt + 0.008);
+  overGain.gain.exponentialRampToValueAtTime(0.0001, startAt + duration * 0.65);
+
+  fundamental.connect(fundGain);
+  overtone.connect(overGain);
+  fundGain.connect(ctx.destination);
+  overGain.connect(ctx.destination);
+
+  fundamental.start(startAt);
+  overtone.start(startAt);
+  fundamental.stop(startAt + duration + 0.02);
+  overtone.stop(startAt + duration + 0.02);
+}
+
 /**
- * Plays a gentle, low-volume two-note chime when it becomes the player's turn.
+ * Plays a crisp, unmistakable harmonic bell motif when it becomes the player's turn.
+ * Distinct from the steal-win chime and the percussive 15s countdown ticks.
+ */
+export function playMyTurnAlert(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  if (ctx.state === "suspended") {
+    void ctx.resume().catch(() => {});
+  }
+  const now = ctx.currentTime + 0.01;
+  // Bright rising bell triad: D5 -> F#5 -> A5 + D6 shimmer
+  playBellVoice(ctx, 587.33, now, 0.22, 0.085);
+  playBellVoice(ctx, 739.99, now + 0.11, 0.24, 0.09);
+  playBellVoice(ctx, 880.0, now + 0.22, 0.36, 0.095);
+  playBellVoice(ctx, 1174.66, now + 0.24, 0.4, 0.06);
+}
+
+/**
+ * Plays a gentle, low-volume chime (used for steal-win alerts).
  */
 export function playTurnChime(urgent = false): void {
   const ctx = getAudioContext();
@@ -77,9 +132,7 @@ export function playTurnChime(urgent = false): void {
     playSoftNote(ctx, 783.99, now + 0.09, 0.18, 0.075);
     playSoftNote(ctx, 1046.5, now + 0.18, 0.28, 0.08);
   } else {
-    // Soft warm two-note chime (E5 -> A5)
-    playSoftNote(ctx, 659.25, now, 0.18, 0.065);
-    playSoftNote(ctx, 880.0, now + 0.1, 0.26, 0.075);
+    playMyTurnAlert();
   }
 }
 

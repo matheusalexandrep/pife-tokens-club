@@ -697,9 +697,11 @@
   position: relative;
   z-index: 1;
   margin: 0 0 18px;
+  perspective: 1100px;
 }
 .deck-pile {
   text-align: center;
+  perspective: 900px;
 }
 .deck-pile small {
   display: block;
@@ -707,30 +709,174 @@
   color: var(--foreground);
   margin-top: 13px;
 }
+.card-3d-stack {
+  position: relative;
+  display: inline-flex;
+  transform-style: preserve-3d;
+  perspective: 900px;
+}
+.card-stack-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: 7px;
+  background: linear-gradient(155deg, #ebe4d6, #d4cab7);
+  border: 1px solid #bfb39c;
+  pointer-events: none;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.32);
+}
+.card-stack-layer.layer-1 {
+  transform: translate3d(2px, 3px, -2px);
+}
+.card-stack-layer.layer-2 {
+  transform: translate3d(4px, 6px, -4px);
+}
+.card-stack-layer.layer-3 {
+  transform: translate3d(6px, 9px, -6px);
+}
 .playing-card {
   flex-shrink: 0;
   width: 68px;
   height: 98px;
-  border-radius: 6px;
-  background: var(--paper);
+  border-radius: 7px;
+  background: transparent;
   color: var(--ink);
-  border: 1px solid var(--paper);
+  border: 0;
+  padding: 0;
   position: relative;
-  box-shadow: var(--shadow-card);
   font-size: 22px;
   font-weight: 600;
   display: block;
+  perspective: 900px;
+  transform-style: preserve-3d;
   transition:
-    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.2s,
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.22s,
     opacity 0.16s;
   user-select: none;
   -webkit-user-select: none;
   touch-action: pan-y;
 }
+.playing-card.card-3d {
+  box-shadow: none;
+  overflow: visible;
+}
+.card-3d-inner {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 7px;
+  transform-style: preserve-3d;
+  transition:
+    transform 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.24s;
+  transform: rotateX(var(--card-rx, 0deg)) rotateY(var(--card-ry, 0deg));
+  box-shadow:
+    0 1px 0 #d9d0be,
+    0 2px 0 #c4b9a3,
+    0 3px 0 #a89c86,
+    0 10px 18px rgba(0, 0, 0, 0.38);
+}
+.playing-card.is-tilting .card-3d-inner {
+  transition:
+    transform 0.08s linear,
+    box-shadow 0.16s;
+  box-shadow:
+    0 2px 0 #d9d0be,
+    0 4px 0 #b9ad97,
+    0 16px 26px rgba(0, 0, 0, 0.48);
+}
+.playing-card.is-facedown:not(.card-back) .card-3d-inner {
+  transform: rotateX(var(--card-rx, 0deg)) rotateY(180deg);
+}
+.card-3d-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 7px;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.card-3d-front {
+  background: linear-gradient(155deg, #fffefb 0%, #f7f1e6 58%, #e8dfd0 100%);
+  border: 1px solid #dfd6c4;
+  color: inherit;
+}
+.card-3d-frame {
+  position: absolute;
+  inset: 3px;
+  border-radius: 5px;
+  border: 1px solid rgba(176, 150, 96, 0.24);
+  pointer-events: none;
+}
+.card-3d-back {
+  transform: rotateY(180deg);
+  background:
+    radial-gradient(circle at 30% 25%, rgba(212, 175, 95, 0.18), transparent 55%),
+    repeating-linear-gradient(
+      45deg,
+      rgba(212, 175, 95, 0.14) 0,
+      rgba(212, 175, 95, 0.14) 2px,
+      transparent 2px,
+      transparent 7px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(212, 175, 95, 0.11) 0,
+      rgba(212, 175, 95, 0.11) 2px,
+      transparent 2px,
+      transparent 7px
+    ),
+    linear-gradient(150deg, #16372b, #0e241c 62%, #091712);
+  border: 3.5px solid #f4ede0;
+  color: var(--gold);
+  box-shadow: inset 0 0 0 1px rgba(212, 175, 95, 0.45);
+}
+.card-3d-back.card-3d-back-solo {
+  transform: rotateY(0deg);
+}
+.card-back-medallion {
+  background: radial-gradient(circle at 35% 30%, #1d4939, #0d231b);
+  width: 38px;
+  height: 38px;
+  border: 1.5px solid var(--gold);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.45),
+    inset 0 0 6px rgba(212, 175, 95, 0.22);
+}
+.card-3d-glare {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0.35;
+  background: radial-gradient(
+    circle at var(--glare-x, 28%) var(--glare-y, 20%),
+    rgba(255, 255, 255, 0.62) 0%,
+    rgba(255, 255, 255, 0.16) 28%,
+    transparent 62%
+  );
+  transition: opacity 0.2s;
+}
+.playing-card.is-tilting .card-3d-glare {
+  opacity: 0.72;
+}
+.playing-card.card-back:disabled {
+  opacity: 0.84;
+}
 .playing-card.card-draggable {
   cursor: grab;
   touch-action: none;
+}
+.playing-card.card-draggable:hover:not(.selected):not(:disabled) {
+  transform: translate3d(0, -8px, 12px);
 }
 .playing-card.card-draggable:active {
   cursor: grabbing;
@@ -738,42 +884,109 @@
 .playing-card.card-dragging-slot {
   opacity: 0.22;
   transform: scale(0.95);
+}
+.playing-card.card-dragging-slot .card-3d-inner {
   box-shadow: none;
 }
 .playing-card.card-drag-origin {
-  opacity: 0.45;
+  opacity: 0.42;
   transform: scale(0.96);
 }
-@keyframes cardArrive {
+@keyframes cardArrive3D {
   0% {
-    opacity: 0.35;
-    transform: translateY(-18px) scale(1.06);
+    opacity: 0.4;
+    transform: translate3d(0, -24px, 34px) rotateX(-24deg) rotateY(155deg) scale(1.08);
+  }
+  58% {
+    opacity: 1;
+    transform: translate3d(0, -6px, 16px) rotateX(8deg) rotateY(-12deg) scale(1.03);
   }
   100% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) rotateX(0deg) rotateY(0deg) scale(1);
   }
 }
 .playing-card.card-just-arrived {
-  animation: cardArrive 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: cardArrive3D 0.44s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes cardDeal3D {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -68px, 60px) rotateX(-40deg) rotateY(180deg) scale(0.84);
+  }
+  62% {
+    opacity: 1;
+    transform: translate3d(0, -6px, 14px) rotateX(10deg) rotateY(-10deg) scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotateX(0deg) rotateY(0deg) scale(1);
+  }
+}
+.playing-card.card-dealing-3d {
+  animation: cardDeal3D 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--deal-delay, 0ms);
+}
+@keyframes cardSortWave3D {
+  0% {
+    transform: translate3d(0, 0, 0) rotateY(0deg);
+  }
+  40% {
+    transform: translate3d(0, -14px, 24px) rotateX(16deg) rotateY(22deg) scale(1.04);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotateX(0deg) rotateY(0deg);
+  }
+}
+.playing-card.card-sorting-3d {
+  animation: cardSortWave3D 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--sort-delay, 0ms);
+}
+@keyframes discardLand3D {
+  0% {
+    transform: translate3d(0, -14px, 28px) rotateX(26deg) rotateZ(-8deg) scale(1.08);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotateX(0deg) rotateZ(0deg) scale(1);
+  }
+}
+.playing-card.card-discard-landed {
+  animation: discardLand3D 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes cardReveal3D {
+  0% {
+    opacity: 0.25;
+    transform: translate3d(0, -16px, 26px) rotateX(-18deg) rotateY(180deg) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotateX(0deg) rotateY(0deg) scale(1);
+  }
+}
+.reveal-group .playing-card {
+  animation: cardReveal3D 0.56s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--reveal-delay, 0ms);
 }
 .pile-slot {
   display: inline-flex;
   border-radius: 10px;
-  padding: 4px;
+  padding: 5px;
+  transform-style: preserve-3d;
   transition:
     box-shadow 0.18s,
     background-color 0.18s,
-    transform 0.18s;
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .pile-slot.discard-drop-hint {
   box-shadow: 0 0 0 2px color-mix(in oklch, var(--primary) 55%, transparent);
   background: color-mix(in oklch, var(--primary) 10%, transparent);
 }
 .pile-slot.discard-drop-active {
-  box-shadow: 0 0 0 3px var(--primary), 0 0 24px color-mix(in oklch, var(--primary) 45%, transparent);
+  box-shadow:
+    0 0 0 3px var(--primary),
+    0 0 24px color-mix(in oklch, var(--primary) 45%, transparent);
   background: color-mix(in oklch, var(--primary) 20%, transparent);
-  transform: scale(1.06);
+  transform: scale(1.06) translateZ(8px);
 }
 .table-area.table-discard-ready {
   box-shadow:
@@ -804,7 +1017,8 @@
   z-index: 80;
   pointer-events: none;
   will-change: transform;
-  filter: drop-shadow(0 18px 24px rgba(0, 0, 0, 0.55));
+  transform-style: preserve-3d;
+  filter: drop-shadow(0 24px 28px rgba(0, 0, 0, 0.58));
 }
 .flying-card {
   position: fixed;
@@ -813,15 +1027,32 @@
   z-index: 75;
   pointer-events: none;
   will-change: transform;
-  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-  filter: drop-shadow(0 12px 18px rgba(0, 0, 0, 0.45));
+  transform-style: preserve-3d;
+  transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+  filter: drop-shadow(0 18px 24px rgba(0, 0, 0, 0.5));
+}
+.floating-drag-card .card-3d-stack,
+.flying-card .card-3d-stack,
+.floating-drag-card .playing-card,
+.flying-card .playing-card {
+  width: 100%;
+  height: 100%;
+}
+.flying-card .card-3d-inner {
+  transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .playing-card.red {
   color: var(--suit-red);
 }
 .playing-card.selected {
-  transform: translateY(-17px);
-  outline: 3px solid var(--primary);
+  transform: translate3d(0, -18px, 24px) rotateX(6deg);
+}
+.playing-card.selected .card-3d-inner {
+  box-shadow:
+    0 0 0 3px var(--primary),
+    0 2px 0 #d9d0be,
+    0 4px 0 #b8ad99,
+    0 18px 28px rgba(0, 0, 0, 0.52);
 }
 .card-corner {
   position: absolute;
@@ -831,6 +1062,7 @@
   flex-direction: column;
   line-height: 1.05;
   font-size: 17px;
+  z-index: 1;
 }
 .card-corner.bottom {
   left: auto;
@@ -841,38 +1073,17 @@
 }
 .card-symbol {
   font-size: 35px;
-}
-.card-back {
-  background: var(--secondary);
-  border: 4px solid var(--paper);
-  color: var(--gold);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background-image: repeating-linear-gradient(
-    45deg,
-    transparent,
-    transparent 5px,
-    var(--border) 5px,
-    var(--border) 6px
-  );
-}
-.card-back span {
-  background: var(--secondary);
-  width: 40px;
-  height: 40px;
-  border: 1px solid var(--gold);
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
+  z-index: 1;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.12));
 }
 .hand {
   display: flex;
   justify-content: center;
   gap: 7px;
-  min-height: 120px;
-  padding-top: 20px;
+  min-height: 126px;
+  padding-top: 24px;
   overflow-x: auto;
+  perspective: 1100px;
 }
 .table-controls {
   display: flex;
@@ -887,6 +1098,270 @@
   font-size: 12px;
   color: var(--primary);
   margin: 14px 0;
+}
+.turn-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  max-width: 780px;
+  margin: 16px auto 14px;
+  padding: 16px 20px;
+  border-radius: 16px;
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--card) 94%, var(--felt) 6%),
+    color-mix(in oklch, var(--background) 96%, var(--secondary) 4%)
+  );
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 28px oklch(0.05 0.01 160 / 0.36);
+  transition:
+    border-color 0.25s,
+    box-shadow 0.25s,
+    background 0.25s;
+}
+@keyframes turnBannerPulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 2px color-mix(in oklch, var(--primary) 30%, transparent),
+      0 12px 32px color-mix(in oklch, var(--primary) 16%, transparent);
+  }
+  50% {
+    box-shadow:
+      0 0 0 5px color-mix(in oklch, var(--primary) 42%, transparent),
+      0 14px 36px color-mix(in oklch, var(--primary) 26%, transparent);
+  }
+}
+.turn-banner.is-my-turn {
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--primary) 16%, var(--card)),
+    color-mix(in oklch, var(--felt) 42%, var(--background))
+  );
+  border-color: var(--primary);
+  animation: turnBannerPulse 2.4s ease-in-out infinite;
+}
+.turn-banner.is-urgent {
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--gold) 18%, var(--card)),
+    color-mix(in oklch, var(--felt) 34%, var(--background))
+  );
+  border-color: var(--gold);
+  box-shadow:
+    0 0 0 3px color-mix(in oklch, var(--gold) 28%, transparent),
+    0 12px 30px color-mix(in oklch, var(--gold) 18%, transparent);
+}
+.turn-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  flex: 1;
+}
+.turn-banner-avatar {
+  flex-shrink: 0;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--secondary);
+  border: 2px solid var(--border);
+  color: var(--primary);
+  font-weight: 700;
+  font-size: 15px;
+}
+.turn-banner.is-my-turn .turn-banner-avatar {
+  background: color-mix(in oklch, var(--primary) 20%, var(--secondary));
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.turn-banner.is-urgent .turn-banner-avatar {
+  background: color-mix(in oklch, var(--gold) 20%, var(--secondary));
+  border-color: var(--gold);
+  color: var(--gold);
+}
+.turn-banner-copy {
+  min-width: 0;
+  text-align: left;
+}
+.turn-banner-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--secondary) 90%, transparent);
+  color: var(--muted-foreground);
+  border: 1px solid var(--border);
+  margin-bottom: 6px;
+}
+.turn-banner.is-my-turn .turn-banner-badge {
+  background: color-mix(in oklch, var(--primary) 22%, transparent);
+  color: var(--primary);
+  border-color: color-mix(in oklch, var(--primary) 50%, transparent);
+}
+.turn-banner.is-urgent .turn-banner-badge {
+  background: color-mix(in oklch, var(--gold) 22%, transparent);
+  color: var(--gold);
+  border-color: color-mix(in oklch, var(--gold) 50%, transparent);
+}
+.turn-banner-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 21px;
+  line-height: 1.2;
+  font-weight: 700;
+  color: var(--foreground);
+}
+.turn-banner-subtitle {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+.turn-banner.is-my-turn .turn-banner-subtitle {
+  color: color-mix(in oklch, var(--foreground) 86%, var(--muted-foreground));
+}
+.turn-timer-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: color-mix(in oklch, var(--background) 80%, transparent);
+  border: 1px solid var(--border);
+  color: var(--foreground);
+}
+.turn-timer-pill.is-warning {
+  border-color: color-mix(in oklch, var(--gold) 65%, transparent);
+  color: var(--gold);
+  background: color-mix(in oklch, var(--gold) 12%, var(--background));
+}
+@keyframes timerUrgentPulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.06);
+  }
+}
+.turn-timer-pill.is-critical {
+  border-color: var(--destructive);
+  color: var(--destructive);
+  background: color-mix(in oklch, var(--destructive) 14%, var(--background));
+  animation: timerUrgentPulse 0.85s ease-in-out infinite;
+}
+@keyframes turnAlertPop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -18px) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+@keyframes bellRingShake {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  15% {
+    transform: rotate(16deg);
+  }
+  30% {
+    transform: rotate(-14deg);
+  }
+  45% {
+    transform: rotate(10deg);
+  }
+  60% {
+    transform: rotate(-8deg);
+  }
+  75% {
+    transform: rotate(4deg);
+  }
+}
+.my-turn-alert {
+  position: fixed;
+  top: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: min(92vw, 480px);
+  padding: 14px 18px;
+  border-radius: 16px;
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--primary) 26%, var(--background)),
+    color-mix(in oklch, var(--felt) 65%, var(--background))
+  );
+  border: 2px solid var(--primary);
+  box-shadow:
+    0 18px 44px oklch(0.04 0.01 160 / 0.7),
+    0 0 0 4px color-mix(in oklch, var(--primary) 22%, transparent);
+  backdrop-filter: blur(12px);
+  cursor: pointer;
+  text-align: left;
+  animation: turnAlertPop 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.my-turn-alert.is-steal {
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--gold) 28%, var(--background)),
+    color-mix(in oklch, var(--felt) 55%, var(--background))
+  );
+  border-color: var(--gold);
+  box-shadow:
+    0 18px 44px oklch(0.04 0.01 160 / 0.7),
+    0 0 0 4px color-mix(in oklch, var(--gold) 26%, transparent);
+}
+.my-turn-alert-icon {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: color-mix(in oklch, var(--primary) 24%, var(--background));
+  color: var(--primary);
+  border: 1px solid color-mix(in oklch, var(--primary) 55%, transparent);
+}
+.my-turn-alert.is-steal .my-turn-alert-icon {
+  background: color-mix(in oklch, var(--gold) 24%, var(--background));
+  color: var(--gold);
+  border-color: color-mix(in oklch, var(--gold) 55%, transparent);
+}
+.my-turn-alert-icon svg {
+  animation: bellRingShake 0.8s ease-in-out 2;
+}
+.my-turn-alert-text strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 18px;
+  line-height: 1.2;
+  color: var(--foreground);
+}
+.my-turn-alert-text span {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: color-mix(in oklch, var(--foreground) 82%, var(--muted-foreground));
 }
 .game-pot {
   text-align: center;
@@ -915,10 +1390,12 @@
   gap: 18px;
   flex-wrap: wrap;
   margin: 22px 0;
+  perspective: 1100px;
 }
 .reveal-group {
   display: flex;
   gap: 4px;
+  perspective: 900px;
 }
 .winner-banner {
   text-align: center;
@@ -1291,6 +1768,51 @@
     line-height: 1.7;
     margin: 10px 0;
   }
+  .content:has(.table-area) .turn-banner {
+    padding: 12px 14px;
+    gap: 10px;
+    margin: 10px auto;
+    border-radius: 14px;
+  }
+  .content:has(.table-area) .turn-banner-main {
+    gap: 10px;
+  }
+  .content:has(.table-area) .turn-banner-avatar {
+    width: 38px;
+    height: 38px;
+    font-size: 12px;
+  }
+  .content:has(.table-area) .turn-banner-badge {
+    font-size: 9px;
+    padding: 2px 7px;
+    margin-bottom: 4px;
+  }
+  .content:has(.table-area) .turn-banner-title {
+    font-size: 16px;
+  }
+  .content:has(.table-area) .turn-banner-subtitle {
+    font-size: 11px;
+  }
+  .content:has(.table-area) .turn-timer-pill {
+    padding: 7px 10px;
+    font-size: 13px;
+    gap: 5px;
+  }
+  .my-turn-alert {
+    top: 76px;
+    padding: 12px 14px;
+    gap: 11px;
+  }
+  .my-turn-alert-icon {
+    width: 38px;
+    height: 38px;
+  }
+  .my-turn-alert-text strong {
+    font-size: 16px;
+  }
+  .my-turn-alert-text span {
+    font-size: 11px;
+  }
   .content:has(.table-area) .hand {
     justify-content: center;
     min-height: 100px;
@@ -1301,6 +1823,11 @@
   .content:has(.table-area) .hand .playing-card {
     width: 42px;
     height: 73px;
+  }
+  .content:has(.table-area) .card-back-medallion {
+    width: 28px;
+    height: 28px;
+    font-size: 13px;
   }
   .content:has(.table-area) .hand .playing-card + .playing-card {
     margin-left: -9px;

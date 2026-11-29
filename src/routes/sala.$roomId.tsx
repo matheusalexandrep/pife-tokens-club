@@ -6,15 +6,18 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type FormEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
   ArrowLeft,
+  BellRing,
   Coins,
   Copy,
   LogOut,
   Shuffle,
+  Sparkles,
   Trophy,
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -29,11 +32,12 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/pife/app-shell";
 import { usePlayer } from "@/components/pife/player-context";
-import { PlayingCard } from "@/components/pife/playing-card";
+import { CardBack3D, PlayingCard } from "@/components/pife/playing-card";
 import { useLobbyUpdates } from "@/components/pife/realtime";
 import {
   isSoundEnabled,
   playCountdownTick,
+  playMyTurnAlert,
   playTurnChime,
   setSoundEnabled,
   unlockTurnAudio,
@@ -93,6 +97,8 @@ type DragState = {
   width: number;
   height: number;
   tilt: number;
+  tiltX: number;
+  tiltY: number;
   active: boolean;
   overZone: "none" | "table" | "hand";
 };
@@ -106,8 +112,30 @@ type FlyingCard = {
   toY: number;
   width: number;
   height: number;
-  fromRotate: number;
+  fromRotateX: number;
+  fromRotateY: number;
+  fromRotateZ: number;
+  toRotateX: number;
+  toRotateY: number;
+  toRotateZ: number;
+  startFaceDown: boolean;
+  endFaceDown: boolean;
+  scaleFrom: number;
+  scaleTo: number;
   started: boolean;
+};
+
+type FlightOptions = {
+  fromRotateX?: number;
+  fromRotateY?: number;
+  fromRotateZ?: number;
+  toRotateX?: number;
+  toRotateY?: number;
+  toRotateZ?: number;
+  startFaceDown?: boolean;
+  endFaceDown?: boolean;
+  scaleFrom?: number;
+  scaleTo?: number;
 };
 
 function GameRoom() {
@@ -140,12 +168,20 @@ function GameRoom() {
   const [selected, setSelected] = useState<number | null>(null);
   const [hand, setHand] = useState<number[]>([]);
   const [dragState, setDragState] = useState<DragState | null>(null);
-  const [flyingCard, setFlyingCard] = useState<FlyingCard | null>(null);
+  const [flyingCards, setFlyingCards] = useState<FlyingCard[]>([]);
   const [justArrivedCard, setJustArrivedCard] = useState<number | null>(null);
+  const [dealingWave, setDealingWave] = useState(false);
+  const [sortingWave, setSortingWave] = useState(false);
+  const [discardLandedKey, setDiscardLandedKey] = useState(0);
   const [leave, setLeave] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [emptySeconds, setEmptySeconds] = useState<number | null>(null);
   const [soundOn, setSoundOn] = useState(true);
+  const [turnAlert, setTurnAlert] = useState<{
+    kind: "turn" | "steal";
+    title: string;
+    subtitle: string;
+  } | null>(null);
 
   useEffect(() => {
     setSoundOn(isSoundEnabled());
@@ -160,8 +196,30 @@ function GameRoom() {
   const handAreaRef = useRef<HTMLDivElement | null>(null);
   const pendingInsertIndexRef = useRef<number | null>(null);
   const suppressClickRef = useRef(false);
-  const flightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flightTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const arrivalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sortTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const turnAlertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevTableSnapshotRef = useRef<{
+    round: number;
+    phase: string;
+    deckCount: number;
+    topDiscard: number | null;
+    lastDiscardBy: string | null;
+    turnId: string | null;
+  } | null>(null);
+
+  const showTurnAlert = useCallback(
+    (alert: { kind: "turn" | "steal"; title: string; subtitle: string }) => {
+      if (turnAlertTimerRef.current) clearTimeout(turnAlertTimerRef.current);
+      setTurnAlert(alert);
+      turnAlertTimerRef.current = setTimeout(() => {
+        setTurnAlert(null);
+      }, 3600);
+    },
+    [],
+  );
 
   const own = room?.players.find((p) => p.user_id === player?.id);
   const ownWaiting = Boolean(own?.waiting_next_match);
@@ -188,6 +246,8 @@ function GameRoom() {
     const found = room?.players.find((p) => p.user_id === id);
     return playerDisplayName(found, id);
   };
+  const ownName = own ? playerDisplayName(own, player?.id) : player?.name?.trim() || "Você";
+  const activePlayerName = findName(room?.turn_id);
 
   const previousPlayers = useRef<Map<string, string> | null>(null);
   const memberKey =
@@ -223,12 +283,17 @@ function GameRoom() {
     setHand((previous) => {
       const kept = previous.filter((c) => next.includes(c));
       const added = next.filter((c) => !previous.includes(c));
+      if (added.length >= 6 && next.length >= 6) {
+        setDealingWave(true);
+        if (dealTimerRef.current) clearTimeout(dealTimerRef.current);
+        dealTimerRef.current = setTimeout(() => setDealingWave(false), 950);
+      }
       if (added.length === 1 && previous.length > 0) {
         const arrived = added[0] ?? null;
         if (arrived !== null) {
           setJustArrivedCard(arrived);
           if (arrivalTimerRef.current) clearTimeout(arrivalTimerRef.current);
-          arrivalTimerRef.current = setTimeout(() => setJustArrivedCard(null), 360);
+          arrivalTimerRef.current = setTimeout(() => setJustArrivedCard(null), 480);
         }
         const targetIdx = pendingInsertIndexRef.current;
         pendingInsertIndexRef.current = null;
@@ -248,8 +313,12 @@ function GameRoom() {
 
   useEffect(
     () => () => {
-      if (flightTimerRef.current) clearTimeout(flightTimerRef.current);
+      for (const timer of flightTimersRef.current) clearTimeout(timer);
+      flightTimersRef.current.clear();
       if (arrivalTimerRef.current) clearTimeout(arrivalTimerRef.current);
+      if (dealTimerRef.current) clearTimeout(dealTimerRef.current);
+      if (sortTimerRef.current) clearTimeout(sortTimerRef.current);
+      if (turnAlertTimerRef.current) clearTimeout(turnAlertTimerRef.current);
     },
     [],
   );
@@ -286,11 +355,10 @@ function GameRoom() {
       cardId: number | null,
       from: { x: number; y: number; width: number; height: number },
       to: { x: number; y: number },
-      fromRotate = 0,
+      options: FlightOptions = {},
     ) => {
-      if (flightTimerRef.current) clearTimeout(flightTimerRef.current);
       const key = Date.now() + Math.random();
-      setFlyingCard({
+      const item: FlyingCard = {
         key,
         cardId,
         fromX: from.x,
@@ -299,20 +367,157 @@ function GameRoom() {
         toY: to.y,
         width: from.width,
         height: from.height,
-        fromRotate,
+        fromRotateX: options.fromRotateX ?? 18,
+        fromRotateY: options.fromRotateY ?? 0,
+        fromRotateZ: options.fromRotateZ ?? 0,
+        toRotateX: options.toRotateX ?? 0,
+        toRotateY: options.toRotateY ?? 0,
+        toRotateZ: options.toRotateZ ?? 0,
+        startFaceDown: options.startFaceDown ?? cardId === null,
+        endFaceDown: options.endFaceDown ?? cardId === null,
+        scaleFrom: options.scaleFrom ?? 1.06,
+        scaleTo: options.scaleTo ?? 1,
         started: false,
-      });
+      };
+      setFlyingCards((prev) => [...prev.slice(-4), item]);
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
-          setFlyingCard((curr) => (curr && curr.key === key ? { ...curr, started: true } : curr));
+          setFlyingCards((curr) => curr.map((c) => (c.key === key ? { ...c, started: true } : c)));
         });
       });
-      flightTimerRef.current = setTimeout(() => {
-        setFlyingCard((curr) => (curr && curr.key === key ? null : curr));
-      }, 310);
+      const timer = setTimeout(() => {
+        flightTimersRef.current.delete(timer);
+        setFlyingCards((curr) => curr.filter((c) => c.key !== key));
+      }, 390);
+      flightTimersRef.current.add(timer);
     },
     [],
   );
+
+  // Detect opponent card movements and animate them in 3D across the table
+  useEffect(() => {
+    if (!room || room.lobby.status !== "playing") {
+      prevTableSnapshotRef.current = null;
+      return;
+    }
+    const curr = {
+      round: room.round_number ?? 1,
+      phase: room.phase,
+      deckCount: room.deck_count,
+      topDiscard: room.top_discard,
+      lastDiscardBy: room.last_discard_by ?? null,
+      turnId: room.turn_id,
+    };
+    const prev = prevTableSnapshotRef.current;
+    prevTableSnapshotRef.current = curr;
+    if (!prev || prev.round !== curr.round) return;
+
+    if (curr.topDiscard !== null && curr.topDiscard !== prev.topDiscard) {
+      setDiscardLandedKey((k) => k + 1);
+    }
+
+    const deckRect = deckPileRef.current?.getBoundingClientRect();
+    const discardRect = discardPileRef.current?.getBoundingClientRect();
+    const findSeatRect = (userId: string | null) =>
+      userId
+        ? (tableAreaRef.current
+            ?.querySelector<HTMLElement>(`[data-seat-user="${userId}"]`)
+            ?.getBoundingClientRect() ?? null)
+        : null;
+
+    // 1. Opponent drew from deck or picked up discard
+    if (
+      prev.phase === "draw" &&
+      curr.phase === "discard" &&
+      curr.turnId &&
+      curr.turnId !== player?.id
+    ) {
+      const seatRect = findSeatRect(curr.turnId);
+      if (seatRect) {
+        const target = {
+          x: seatRect.left + seatRect.width / 2 - 28,
+          y: seatRect.top + seatRect.height / 2 - 40,
+        };
+        if (curr.deckCount < prev.deckCount && deckRect) {
+          launchFlight(
+            null,
+            { x: deckRect.left, y: deckRect.top, width: deckRect.width, height: deckRect.height },
+            target,
+            {
+              fromRotateX: 24,
+              fromRotateY: -18,
+              fromRotateZ: -8,
+              toRotateX: -12,
+              toRotateY: 16,
+              toRotateZ: 6,
+              startFaceDown: true,
+              endFaceDown: true,
+              scaleFrom: 1,
+              scaleTo: 0.72,
+            },
+          );
+        } else if (curr.deckCount === prev.deckCount && prev.topDiscard !== null && discardRect) {
+          launchFlight(
+            prev.topDiscard,
+            {
+              x: discardRect.left,
+              y: discardRect.top,
+              width: discardRect.width,
+              height: discardRect.height,
+            },
+            target,
+            {
+              fromRotateX: 16,
+              fromRotateY: 0,
+              fromRotateZ: 6,
+              toRotateX: -14,
+              toRotateY: 0,
+              toRotateZ: -8,
+              startFaceDown: false,
+              endFaceDown: true,
+              scaleFrom: 1,
+              scaleTo: 0.72,
+            },
+          );
+        }
+      }
+    }
+
+    // 2. Opponent discarded a card onto the table (flip from back to face-up in 3D!)
+    if (
+      curr.topDiscard !== null &&
+      curr.topDiscard !== prev.topDiscard &&
+      curr.lastDiscardBy &&
+      curr.lastDiscardBy !== player?.id &&
+      discardRect
+    ) {
+      const seatRect = findSeatRect(curr.lastDiscardBy);
+      if (seatRect) {
+        launchFlight(
+          curr.topDiscard,
+          {
+            x: seatRect.left + seatRect.width / 2 - discardRect.width / 2,
+            y: seatRect.top + seatRect.height / 2 - discardRect.height / 2,
+            width: discardRect.width,
+            height: discardRect.height,
+          },
+          { x: discardRect.left, y: discardRect.top },
+          {
+            fromRotateX: -24,
+            fromRotateY: 18,
+            fromRotateZ: -12,
+            toRotateX: 0,
+            toRotateY: 0,
+            toRotateZ: 0,
+            startFaceDown: true,
+            endFaceDown: false,
+            scaleFrom: 0.76,
+            scaleTo: 1,
+          },
+        );
+      }
+    }
+  }, [launchFlight, player?.id, room]);
 
   const action = useCallback(
     async (
@@ -451,11 +656,19 @@ function GameRoom() {
   useEffect(() => {
     if (turnSoundKey && turnSoundKey !== lastTurnSoundKey.current) {
       lastTurnSoundKey.current = turnSoundKey;
-      if (soundOn) playTurnChime(false);
+      if (soundOn) playMyTurnAlert();
+      showTurnAlert({
+        kind: "turn",
+        title: `É a sua vez, ${ownName}!`,
+        subtitle: `Sua jogada começou — compre do monte ou pegue a lixeira (${TURN_TIMEOUT_SECONDS}s).`,
+      });
     } else if (!turnSoundKey) {
       lastTurnSoundKey.current = null;
+      if (!myTurn) {
+        setTurnAlert((curr) => (curr?.kind === "turn" ? null : curr));
+      }
     }
-  }, [soundOn, turnSoundKey]);
+  }, [myTurn, ownName, showTurnAlert, soundOn, turnSoundKey]);
 
   const stealSoundKey =
     canStealWin && !myTurn && room ? `${room.round_number ?? 1}:${room.top_discard}` : null;
@@ -465,10 +678,16 @@ function GameRoom() {
     if (stealSoundKey && stealSoundKey !== lastStealSoundKey.current) {
       lastStealSoundKey.current = stealSoundKey;
       if (soundOn) playTurnChime(true);
+      showTurnAlert({
+        kind: "steal",
+        title: `${ownName}, bata com a lixeira!`,
+        subtitle: "A carta descartada fecha seu jogo — clique em Bater com lixeira para vencer.",
+      });
     } else if (!stealSoundKey) {
       lastStealSoundKey.current = null;
+      setTurnAlert((curr) => (curr?.kind === "steal" ? null : curr));
     }
-  }, [soundOn, stealSoundKey]);
+  }, [ownName, showTurnAlert, soundOn, stealSoundKey]);
 
   const countdownTickKey =
     myTurn &&
@@ -537,7 +756,18 @@ function GameRoom() {
         null,
         { x: deckRect.left, y: deckRect.top, width: deckRect.width, height: deckRect.height },
         { x: target.x, y: target.y },
-        -6,
+        {
+          fromRotateX: 24,
+          fromRotateY: -22,
+          fromRotateZ: -8,
+          toRotateX: -10,
+          toRotateY: 14,
+          toRotateZ: 0,
+          startFaceDown: true,
+          endFaceDown: true,
+          scaleFrom: 1.04,
+          scaleTo: 1,
+        },
       );
     }
     void action("draw");
@@ -558,11 +788,47 @@ function GameRoom() {
             height: discardRect.height,
           },
           { x: target.x, y: target.y },
-          6,
+          {
+            fromRotateX: 22,
+            fromRotateY: 18,
+            fromRotateZ: 8,
+            toRotateX: 0,
+            toRotateY: 0,
+            toRotateZ: 0,
+            startFaceDown: false,
+            endFaceDown: false,
+            scaleFrom: 1.08,
+            scaleTo: 1,
+          },
         );
       }
       void action("pickup");
     } else if (canStealWin) {
+      if (discardRect) {
+        const target = getHandTargetPoint();
+        launchFlight(
+          room.top_discard,
+          {
+            x: discardRect.left,
+            y: discardRect.top,
+            width: discardRect.width,
+            height: discardRect.height,
+          },
+          { x: target.x, y: target.y },
+          {
+            fromRotateX: 28,
+            fromRotateY: 22,
+            fromRotateZ: 10,
+            toRotateX: 0,
+            toRotateY: 0,
+            toRotateZ: 0,
+            startFaceDown: false,
+            endFaceDown: false,
+            scaleFrom: 1.12,
+            scaleTo: 1,
+          },
+        );
+      }
       void action("win_discard");
     }
   }, [action, busy, canStealWin, drawEnabled, getHandTargetPoint, launchFlight, room?.top_discard]);
@@ -578,7 +844,18 @@ function GameRoom() {
           cardId,
           { x: r.left, y: r.top, width: r.width, height: r.height },
           { x: discardRect.left, y: discardRect.top },
-          0,
+          {
+            fromRotateX: 28,
+            fromRotateY: -16,
+            fromRotateZ: -6,
+            toRotateX: 0,
+            toRotateY: 0,
+            toRotateZ: 0,
+            startFaceDown: false,
+            endFaceDown: false,
+            scaleFrom: 1.08,
+            scaleTo: 1,
+          },
         );
       }
       void action("discard", undefined, cardId);
@@ -607,6 +884,8 @@ function GameRoom() {
       width: rect.width,
       height: rect.height,
       tilt: 0,
+      tiltX: 0,
+      tiltY: 0,
       active: false,
       overZone: "none",
     });
@@ -633,7 +912,10 @@ function GameRoom() {
       if (!active) return;
 
       const dx = e.clientX - curr.x;
-      const tilt = Math.max(-14, Math.min(14, curr.tilt * 0.65 + dx * 0.45));
+      const dy = e.clientY - curr.y;
+      const tilt = Math.max(-16, Math.min(16, curr.tilt * 0.62 + dx * 0.48));
+      const tiltY = Math.max(-28, Math.min(28, curr.tiltY * 0.62 + dx * 0.95));
+      const tiltX = Math.max(-24, Math.min(24, curr.tiltX * 0.62 - dy * 0.85));
 
       let overZone: "none" | "table" | "hand" = "none";
       if (curr.source === "hand") {
@@ -682,6 +964,8 @@ function GameRoom() {
         x: e.clientX,
         y: e.clientY,
         tilt,
+        tiltX,
+        tiltY,
         active: true,
         overZone,
       });
@@ -708,12 +992,23 @@ function GameRoom() {
               curr.cardId,
               { x: releaseX, y: releaseY, width: curr.width, height: curr.height },
               { x: discardRect.left, y: discardRect.top },
-              curr.tilt,
+              {
+                fromRotateX: curr.tiltX + 18,
+                fromRotateY: curr.tiltY,
+                fromRotateZ: curr.tilt,
+                toRotateX: 0,
+                toRotateY: 0,
+                toRotateZ: 0,
+                startFaceDown: false,
+                endFaceDown: false,
+                scaleFrom: 1.08,
+                scaleTo: 1,
+              },
             );
           }
           void action("discard", undefined, curr.cardId);
         } else {
-          // Snap-back flight to its slot in hand
+          // Snap-back 3D flight to its slot in hand
           const slotEl = handAreaRef.current?.querySelector<HTMLElement>(
             `[data-card-id="${curr.cardId}"]`,
           );
@@ -723,7 +1018,18 @@ function GameRoom() {
               curr.cardId,
               { x: releaseX, y: releaseY, width: curr.width, height: curr.height },
               { x: slotRect.left, y: slotRect.top },
-              curr.tilt,
+              {
+                fromRotateX: curr.tiltX,
+                fromRotateY: curr.tiltY,
+                fromRotateZ: curr.tilt,
+                toRotateX: 0,
+                toRotateY: 0,
+                toRotateZ: 0,
+                startFaceDown: false,
+                endFaceDown: false,
+                scaleFrom: 1.06,
+                scaleTo: 1,
+              },
             );
           }
         }
@@ -735,7 +1041,18 @@ function GameRoom() {
             curr.cardId,
             { x: releaseX, y: releaseY, width: curr.width, height: curr.height },
             { x: target.x, y: target.y },
-            curr.tilt,
+            {
+              fromRotateX: curr.tiltX + 14,
+              fromRotateY: curr.tiltY,
+              fromRotateZ: curr.tilt,
+              toRotateX: 0,
+              toRotateY: 0,
+              toRotateZ: 0,
+              startFaceDown: curr.source === "deck",
+              endFaceDown: curr.source === "deck",
+              scaleFrom: 1.08,
+              scaleTo: 1,
+            },
           );
           if (curr.source === "deck") {
             void action("draw");
@@ -745,7 +1062,7 @@ function GameRoom() {
             void action("win_discard");
           }
         } else {
-          // Cancelled drag: glide smoothly back to deck/discard pile
+          // Cancelled drag: glide smoothly back in 3D to deck/discard pile
           const originEl = curr.source === "deck" ? deckPileRef.current : discardPileRef.current;
           const originRect = originEl?.getBoundingClientRect();
           if (originRect) {
@@ -753,7 +1070,18 @@ function GameRoom() {
               curr.cardId,
               { x: releaseX, y: releaseY, width: curr.width, height: curr.height },
               { x: originRect.left, y: originRect.top },
-              curr.tilt,
+              {
+                fromRotateX: curr.tiltX,
+                fromRotateY: curr.tiltY,
+                fromRotateZ: curr.tilt,
+                toRotateX: 0,
+                toRotateY: 0,
+                toRotateZ: 0,
+                startFaceDown: curr.source === "deck",
+                endFaceDown: curr.source === "deck",
+                scaleFrom: 1.06,
+                scaleTo: 1,
+              },
             );
           }
         }
@@ -788,7 +1116,7 @@ function GameRoom() {
               setSoundOn(next);
               setSoundEnabled(next);
               unlockTurnAudio();
-              if (next) playTurnChime(false);
+              if (next) playMyTurnAlert();
             }}
           >
             {soundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}
@@ -925,8 +1253,12 @@ function GameRoom() {
                   <div className="reveal">
                     {room.revealed.map((group, i) => (
                       <div key={i} className="reveal-group">
-                        {group.map((id) => (
-                          <PlayingCard id={id} key={id} />
+                        {group.map((id, j) => (
+                          <PlayingCard
+                            id={id}
+                            key={id}
+                            style={{ "--reveal-delay": `${(i * 3 + j) * 65}ms` } as CSSProperties}
+                          />
                         ))}
                       </div>
                     ))}
@@ -1007,8 +1339,12 @@ function GameRoom() {
                   <div className="reveal">
                     {room.revealed.map((group, i) => (
                       <div key={i} className="reveal-group">
-                        {group.map((id) => (
-                          <PlayingCard id={id} key={id} />
+                        {group.map((id, j) => (
+                          <PlayingCard
+                            id={id}
+                            key={id}
+                            style={{ "--reveal-delay": `${(i * 3 + j) * 65}ms` } as CSSProperties}
+                          />
                         ))}
                       </div>
                     ))}
@@ -1082,6 +1418,7 @@ function GameRoom() {
                         <div
                           className={`table-seat ${isCurrent ? "current" : ""} ${isSelf ? "self" : ""} ${!p ? "empty" : ""} ${p && (eliminated || p.abandoned || waiting) ? "opacity-60" : ""}`}
                           style={{ left: `${position.left}%`, top: `${position.top}%` }}
+                          data-seat-user={p?.user_id}
                           key={p ? p.user_id : `empty-${seat}`}
                         >
                           <span className="avatar">
@@ -1153,19 +1490,25 @@ function GameRoom() {
                           <div className="deck-area">
                             <div className="deck-pile">
                               <div ref={deckPileRef} className="pile-slot">
-                                <Button
-                                  variant="card"
-                                  className={`card-back ${drawEnabled ? "card-draggable" : ""} ${dragState?.active && dragState.source === "deck" ? "card-drag-origin" : ""}`}
-                                  aria-label="Comprar do monte"
+                                <CardBack3D
+                                  stackDepth={
+                                    room.deck_count > 30
+                                      ? 3
+                                      : room.deck_count > 12
+                                        ? 2
+                                        : room.deck_count > 1
+                                          ? 1
+                                          : 0
+                                  }
+                                  className={`${drawEnabled ? "card-draggable" : ""} ${dragState?.active && dragState.source === "deck" ? "card-drag-origin" : ""}`}
+                                  ariaLabel="Comprar do monte"
                                   disabled={!drawEnabled || busy}
                                   onPointerDown={(e) => startCardDrag(e, "deck", null)}
                                   onClick={() => {
                                     if (suppressClickRef.current) return;
                                     triggerAnimatedDraw();
                                   }}
-                                >
-                                  <span>♠</span>
-                                </Button>
+                                />
                               </div>
                               <small>MONTE · {room.deck_count} cartas</small>
                             </div>
@@ -1175,17 +1518,21 @@ function GameRoom() {
                                 className={`pile-slot ${dragState?.active && dragState.source === "hand" && canDiscard ? "discard-drop-hint" : ""} ${dragState?.active && dragState.overZone === "table" ? "discard-drop-active" : ""}`}
                               >
                                 {room.top_discard !== null ? (
-                                  <PlayingCard
-                                    id={room.top_discard}
-                                    className={`${drawEnabled || canStealWin ? "card-draggable" : ""} ${dragState?.active && dragState.source === "discard" ? "card-drag-origin" : ""}`}
-                                    onPointerDown={(e) =>
-                                      startCardDrag(e, "discard", room.top_discard)
-                                    }
-                                    onClick={() => {
-                                      if (suppressClickRef.current) return;
-                                      triggerAnimatedPickup();
-                                    }}
-                                  />
+                                  <div className="card-3d-stack">
+                                    <span className="card-stack-layer layer-1" aria-hidden="true" />
+                                    <PlayingCard
+                                      key={`${room.top_discard}-${discardLandedKey}`}
+                                      id={room.top_discard}
+                                      className={`${drawEnabled || canStealWin ? "card-draggable" : ""} ${dragState?.active && dragState.source === "discard" ? "card-drag-origin" : ""} ${discardLandedKey > 0 ? "card-discard-landed" : ""}`}
+                                      onPointerDown={(e) =>
+                                        startCardDrag(e, "discard", room.top_discard)
+                                      }
+                                      onClick={() => {
+                                        if (suppressClickRef.current) return;
+                                        triggerAnimatedPickup();
+                                      }}
+                                    />
+                                  </div>
                                 ) : (
                                   <div className="playing-card bg-secondary" />
                                 )}
@@ -1209,32 +1556,91 @@ function GameRoom() {
                 </div>
                 {room.lobby.status === "playing" && (
                   <>
-                    <div className="turn-label">
-                      {own?.abandoned
-                        ? "Você saiu desta partida."
-                        : ownWaiting
-                          ? "Partida em andamento · Você está na fila e entrará na mesa assim que esta partida terminar."
-                          : ownEliminated
-                            ? "Você ficou sem tokens e foi eliminado desta partida."
-                            : readyToWin
-                              ? "Jogo válido completo! Clique em Bater para vencer a rodada."
-                              : canStealWin
-                                ? "A carta da lixeira fecha seu jogo! Clique em Bater com lixeira para furar a fila e vencer."
-                                : myTurn
-                                  ? room.phase === "draw"
-                                    ? "Sua vez. Arraste do monte ou da lixeira para sua mão."
-                                    : "Sua vez. Arraste uma carta para a mesa para descartar ou clique em Bater."
-                                  : `A vez é de ${findName(room.turn_id)}.`}
+                    <div
+                      className={`turn-banner ${
+                        myTurn && !own?.abandoned && !ownEliminated && !ownWaiting
+                          ? "is-my-turn"
+                          : canStealWin
+                            ? "is-urgent"
+                            : ""
+                      }`}
+                      role="status"
+                      aria-live="polite"
+                    >
+                      <div className="turn-banner-main">
+                        <span className="turn-banner-avatar" aria-hidden="true">
+                          {readyToWin || canStealWin ? (
+                            <Sparkles size={20} />
+                          ) : myTurn && !own?.abandoned && !ownEliminated && !ownWaiting ? (
+                            <BellRing size={20} />
+                          ) : (
+                            playerInitials(activePlayerName)
+                          )}
+                        </span>
+                        <div className="turn-banner-copy">
+                          <span className="turn-banner-badge">
+                            {own?.abandoned
+                              ? "Partida abandonada"
+                              : ownWaiting
+                                ? "Fila de espera"
+                                : ownEliminated
+                                  ? "Eliminado"
+                                  : readyToWin
+                                    ? "Pronto para bater"
+                                    : canStealWin && !myTurn
+                                      ? "Bata com a lixeira"
+                                      : myTurn
+                                        ? "É a sua vez"
+                                        : "Jogando agora"}
+                          </span>
+                          <h2 className="turn-banner-title">
+                            {own?.abandoned
+                              ? `${ownName}, você saiu desta partida.`
+                              : ownWaiting
+                                ? `${ownName}, você está na fila da próxima partida.`
+                                : ownEliminated
+                                  ? `${ownName}, seus tokens acabaram nesta partida.`
+                                  : readyToWin
+                                    ? `${ownName}, é a sua vez — você já pode bater!`
+                                    : canStealWin && !myTurn
+                                      ? `${ownName}, a lixeira fecha o seu jogo!`
+                                      : myTurn
+                                        ? room.phase === "draw"
+                                          ? `${ownName}, é a sua vez de jogar!`
+                                          : `${ownName}, é a sua vez — faça seu descarte!`
+                                        : `É a vez de ${activePlayerName} jogar!`}
+                          </h2>
+                          <p className="turn-banner-subtitle">
+                            {own?.abandoned
+                              ? "Você pode voltar ao salão para escolher outra mesa."
+                              : ownWaiting
+                                ? `Partida em andamento · ${activePlayerName} está jogando agora. Você entra automaticamente na próxima.`
+                                : ownEliminated
+                                  ? `Aguardando o encerramento da partida · ${activePlayerName} está na vez.`
+                                  : readyToWin
+                                    ? "Jogo válido completo! Clique em Bater para vencer a rodada."
+                                    : canStealWin && !myTurn
+                                      ? 'Clique em "Bater com lixeira" agora para furar a fila e vencer a rodada.'
+                                      : myTurn
+                                        ? room.phase === "draw"
+                                          ? "Arraste do monte ou da lixeira para sua mão, ou clique em Comprar."
+                                          : "Arraste uma carta para a mesa para descartar, ou clique em Bater."
+                                        : room.phase === "draw"
+                                          ? `${activePlayerName} está escolhendo entre comprar do monte ou pegar a lixeira.`
+                                          : `${activePlayerName} comprou uma carta e está escolhendo qual descartar.`}
+                          </p>
+                        </div>
+                      </div>
                       <span
-                        className={`ml-3 ${
+                        className={`turn-timer-pill ${
                           seconds <= 5
-                            ? "text-destructive font-semibold"
+                            ? "is-critical"
                             : seconds <= TURN_WARNING_SECONDS
-                              ? "text-gold font-semibold"
-                              : "text-muted-foreground"
+                              ? "is-warning"
+                              : ""
                         }`}
                       >
-                        <Clock size={12} className="inline mr-1" />
+                        <Clock size={15} />
                         {seconds}s
                       </span>
                     </div>
@@ -1245,7 +1651,7 @@ function GameRoom() {
                           className={`hand ${dragState?.active && dragState.source !== "hand" ? "hand-drop-hint" : ""} ${dragState?.active && dragState.source !== "hand" && dragState.overZone === "hand" ? "hand-drop-active" : ""}`}
                           aria-label="Suas cartas"
                         >
-                          {hand.map((c) => {
+                          {hand.map((c, idx) => {
                             const isDragged =
                               dragState?.active &&
                               dragState.source === "hand" &&
@@ -1255,7 +1661,13 @@ function GameRoom() {
                                 id={c}
                                 key={c}
                                 selected={selected === c && !isDragged}
-                                className={`card-draggable ${isDragged ? "card-dragging-slot" : ""} ${justArrivedCard === c ? "card-just-arrived" : ""}`}
+                                style={
+                                  {
+                                    "--deal-delay": `${idx * 45}ms`,
+                                    "--sort-delay": `${idx * 28}ms`,
+                                  } as CSSProperties
+                                }
+                                className={`card-draggable ${isDragged ? "card-dragging-slot" : ""} ${justArrivedCard === c ? "card-just-arrived" : ""} ${dealingWave ? "card-dealing-3d" : ""} ${sortingWave ? "card-sorting-3d" : ""}`}
                                 onPointerDown={(e) => startCardDrag(e, "hand", c)}
                                 onClick={() => {
                                   if (suppressClickRef.current) return;
@@ -1296,6 +1708,9 @@ function GameRoom() {
                             onClick={() => {
                               setHand(orderCards(hand));
                               setSelected(null);
+                              setSortingWave(true);
+                              if (sortTimerRef.current) clearTimeout(sortTimerRef.current);
+                              sortTimerRef.current = setTimeout(() => setSortingWave(false), 550);
                             }}
                           >
                             <Shuffle />
@@ -1328,46 +1743,68 @@ function GameRoom() {
         )
       )}
 
+      {turnAlert && (
+        <button
+          type="button"
+          className={`my-turn-alert ${turnAlert.kind === "steal" ? "is-steal" : ""}`}
+          onClick={() => setTurnAlert(null)}
+          role="alert"
+        >
+          <span className="my-turn-alert-icon" aria-hidden="true">
+            {turnAlert.kind === "steal" ? <Sparkles size={20} /> : <BellRing size={20} />}
+          </span>
+          <span className="my-turn-alert-text">
+            <strong>{turnAlert.title}</strong>
+            <span>{turnAlert.subtitle}</span>
+          </span>
+        </button>
+      )}
+
       {dragState?.active && (
         <div
           className="floating-drag-card"
           style={{
             width: dragState.width,
             height: dragState.height,
-            transform: `translate3d(${dragState.x - dragState.offsetX}px, ${dragState.y - dragState.offsetY}px, 0) rotate(${dragState.tilt.toFixed(1)}deg) scale(1.08)`,
+            transform: `perspective(900px) translate3d(${dragState.x - dragState.offsetX}px, ${dragState.y - dragState.offsetY}px, 36px) rotateX(${dragState.tiltX.toFixed(1)}deg) rotateY(${dragState.tiltY.toFixed(1)}deg) rotateZ(${dragState.tilt.toFixed(1)}deg) scale(1.08)`,
           }}
         >
           {dragState.cardId !== null ? (
-            <PlayingCard id={dragState.cardId} className="w-full h-full pointer-events-none" />
+            <PlayingCard
+              id={dragState.cardId}
+              interactive3d={false}
+              className="w-full h-full pointer-events-none"
+            />
           ) : (
-            <div className="playing-card card-back w-full h-full pointer-events-none">
-              <span>♠</span>
-            </div>
+            <CardBack3D className="w-full h-full pointer-events-none" />
           )}
         </div>
       )}
 
-      {flyingCard && (
+      {flyingCards.map((fc) => (
         <div
-          key={flyingCard.key}
-          className={`flying-card ${flyingCard.started ? "flying-card-active" : ""}`}
+          key={fc.key}
+          className={`flying-card ${fc.started ? "flying-card-active" : ""}`}
           style={{
-            width: flyingCard.width,
-            height: flyingCard.height,
-            transform: flyingCard.started
-              ? `translate3d(${flyingCard.toX}px, ${flyingCard.toY}px, 0) rotate(0deg) scale(1)`
-              : `translate3d(${flyingCard.fromX}px, ${flyingCard.fromY}px, 0) rotate(${flyingCard.fromRotate.toFixed(1)}deg) scale(1.06)`,
+            width: fc.width,
+            height: fc.height,
+            transform: fc.started
+              ? `perspective(950px) translate3d(${fc.toX}px, ${fc.toY}px, 12px) rotateX(${fc.toRotateX.toFixed(1)}deg) rotateY(${fc.toRotateY.toFixed(1)}deg) rotateZ(${fc.toRotateZ.toFixed(1)}deg) scale(${fc.scaleTo})`
+              : `perspective(950px) translate3d(${fc.fromX}px, ${fc.fromY}px, 44px) rotateX(${fc.fromRotateX.toFixed(1)}deg) rotateY(${fc.fromRotateY.toFixed(1)}deg) rotateZ(${fc.fromRotateZ.toFixed(1)}deg) scale(${fc.scaleFrom})`,
           }}
         >
-          {flyingCard.cardId !== null ? (
-            <PlayingCard id={flyingCard.cardId} className="w-full h-full pointer-events-none" />
+          {fc.cardId !== null ? (
+            <PlayingCard
+              id={fc.cardId}
+              faceDown={fc.started ? fc.endFaceDown : fc.startFaceDown}
+              interactive3d={false}
+              className="w-full h-full pointer-events-none"
+            />
           ) : (
-            <div className="playing-card card-back w-full h-full pointer-events-none">
-              <span>♠</span>
-            </div>
+            <CardBack3D className="w-full h-full pointer-events-none" />
           )}
         </div>
-      )}
+      ))}
 
       <Dialog open={leave} onOpenChange={setLeave}>
         <DialogContent>
