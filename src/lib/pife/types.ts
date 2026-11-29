@@ -52,6 +52,16 @@ export function isLobbyVisible(
   return lobby.player_count > 0;
 }
 
+export type HandMotionKind = "idle" | "drag_hand" | "drag_table" | "reorder" | "sort";
+
+export type HandMotion = {
+  kind: Exclude<HandMotionKind, "idle">;
+  from_idx: number;
+  to_idx: number;
+  seq: number;
+  updated_at: string;
+};
+
 export type Player = {
   user_id: string;
   player_name?: string;
@@ -62,6 +72,7 @@ export type Player = {
   waiting_next_match?: boolean;
   waiting_next_round?: boolean;
   left_at?: string | null;
+  hand_motion?: HandMotion | null;
   abandoned: boolean;
   card_count: number;
 };

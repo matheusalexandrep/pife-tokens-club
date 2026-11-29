@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { isLobbyVisible, type Lobby, type Room } from "./types";
+import { isLobbyVisible, type HandMotion, type Lobby, type Room } from "./types";
 
 function formatDbError(error: unknown): Error {
   if (error instanceof Error) {
@@ -62,12 +62,64 @@ export const roomRevision = createServerFn({ method: "POST" })
       }
       await sql.query("SELECT public.pife_sync_room($1::uuid)", [data.room]);
       const rows = (await sql.query(
-        "SELECT revision, status, player_count FROM public.lobbies WHERE id = $1::uuid",
+        `SELECT l.revision, l.status, l.player_count,
+                coalesce(
+                  (
+                    SELECT jsonb_object_agg(m.user_id::text, m.hand_motion)
+                    FROM public.lobby_members m
+                    WHERE m.lobby_id = l.id
+                      AND NOT m.abandoned
+                      AND m.hand_motion IS NOT NULL
+                      AND coalesce((m.hand_motion->>'updated_at')::timestamptz, to_timestamp(0)) > now() - interval '8 seconds'
+                  ),
+                  '{}'::jsonb
+                ) AS motions
+         FROM public.lobbies l
+         WHERE l.id = $1::uuid`,
         [data.room],
-      )) as Array<{ revision: number; status: string; player_count: number }>;
+      )) as Array<{
+        revision: number;
+        status: string;
+        player_count: number;
+        motions: Record<string, HandMotion>;
+      }>;
       return rows[0] ?? null;
     } catch (error) {
       throw formatDbError(error);
+    }
+  });
+
+const motionSchema = z.object({
+  room: z.string().uuid(),
+  player_id: z.string().uuid(),
+  player_secret: z.string().uuid(),
+  kind: z.enum(["idle", "drag_hand", "drag_table", "reorder", "sort"]),
+  from_idx: z.number().int().min(0).max(9).optional(),
+  to_idx: z.number().int().min(0).max(9).optional(),
+  seq: z.number().int().optional(),
+});
+
+export const reportHandMotion = createServerFn({ method: "POST" })
+  .inputValidator(motionSchema)
+  .handler(async ({ data }) => {
+    const { getNeonSql } = await import("@/lib/db/neon.server");
+    try {
+      const sql = getNeonSql();
+      await sql.query(
+        "SELECT public.pife_hand_motion($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7)",
+        [
+          data.room,
+          data.player_id,
+          data.player_secret,
+          data.kind,
+          data.from_idx ?? null,
+          data.to_idx ?? null,
+          data.seq ?? null,
+        ],
+      );
+      return true;
+    } catch {
+      return false;
     }
   });
 

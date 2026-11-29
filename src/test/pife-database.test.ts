@@ -425,4 +425,33 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     ])) as Array<{ id: string }>;
     expect(lobbyRows).toHaveLength(0);
   });
+
+  it("syncs anonymous opponent hand motions (reorder and drag to table) without leaking card values", async () => {
+    const id = await fullRoom(2, 5, 1);
+    const p1 = players[0]!;
+    const p2 = players[1]!;
+
+    await sql.query(
+      "SELECT public.pife_hand_motion($1::uuid, $2::uuid, $3::uuid, 'reorder', 1, 6, 1001)",
+      [id, p1.id, p1.secret],
+    );
+
+    const view1 = await state(p2, id);
+    const p1FromP2 = view1.players.find((pl) => pl.user_id === p1.id);
+    expect(p1FromP2?.hand).toEqual([]);
+    expect(p1FromP2?.card_count).toBe(9);
+    expect(p1FromP2?.hand_motion?.kind).toBe("reorder");
+    expect(p1FromP2?.hand_motion?.from_idx).toBe(1);
+    expect(p1FromP2?.hand_motion?.to_idx).toBe(6);
+
+    await sql.query(
+      "SELECT public.pife_hand_motion($1::uuid, $2::uuid, $3::uuid, 'drag_table', 4, 4, 1002)",
+      [id, p1.id, p1.secret],
+    );
+    const view2 = await state(p2, id);
+    const p1Drag = view2.players.find((pl) => pl.user_id === p1.id);
+    expect(p1Drag?.hand_motion?.kind).toBe("drag_table");
+    expect(p1Drag?.hand_motion?.from_idx).toBe(4);
+    expect(p1Drag?.hand).toEqual([]);
+  });
 });

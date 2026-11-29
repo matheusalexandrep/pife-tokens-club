@@ -551,7 +551,7 @@
 }
 .table-area {
   position: relative;
-  min-height: 410px;
+  min-height: 446px;
   background: radial-gradient(
     ellipse at center,
     color-mix(in oklch, var(--felt) 115%, var(--primary) 5%),
@@ -660,6 +660,127 @@
   font-size: 10px;
   font-weight: 500;
   margin-top: 2px;
+}
+.opponent-hand-dock {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+  z-index: 4;
+}
+.opponent-hand-fan {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 4px;
+  perspective: 620px;
+  transform-style: preserve-3d;
+}
+.opponent-mini-card {
+  position: relative;
+  flex-shrink: 0;
+  width: 26px;
+  height: 38px;
+  border-radius: 4px;
+  background: #fbfaf7;
+  border: 1px solid #d7d3c9;
+  padding: 2px;
+  box-shadow:
+    0 1px 0 #c9c4ba,
+    0 4px 8px rgba(0, 0, 0, 0.5);
+  transform: translate3d(0, var(--fan-arc, 0px), 0) rotate(var(--fan-angle, 0deg));
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.24s,
+    filter 0.22s;
+  transform-style: preserve-3d;
+}
+.opponent-mini-card + .opponent-mini-card {
+  margin-left: -12px;
+}
+.opponent-mini-card-inner {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 2.5px;
+  border: 1px solid #c89b3c;
+  background:
+    repeating-linear-gradient(
+      45deg,
+      rgba(228, 194, 114, 0.25) 0,
+      rgba(228, 194, 114, 0.25) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(228, 194, 114, 0.25) 0,
+      rgba(228, 194, 114, 0.25) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    radial-gradient(circle at 50% 50%, #1c3d6a 0%, #0e203a 80%);
+  color: #f3d78e;
+  font-size: 11px;
+  line-height: 1;
+}
+.opponent-mini-card.is-dragging-hand {
+  z-index: 8;
+  transform: translate3d(0, -10px, 14px) rotate(var(--fan-angle, 0deg)) scale(1.18);
+  box-shadow:
+    0 0 0 1.5px var(--gold),
+    0 8px 14px rgba(0, 0, 0, 0.58);
+}
+.opponent-mini-card.is-dragging-table {
+  z-index: 12;
+  transform: translate3d(var(--pull-x, 0px), var(--pull-y, 26px), 24px) rotateX(-16deg)
+    rotate(var(--fan-angle, 0deg)) scale(1.26);
+  box-shadow:
+    0 0 0 2px var(--primary),
+    0 12px 20px rgba(0, 0, 0, 0.65);
+}
+@keyframes oppCardLand {
+  0% {
+    transform: translate3d(0, -10px, 14px) scale(1.2);
+    box-shadow: 0 0 0 2px var(--gold);
+  }
+  100% {
+    transform: translate3d(0, var(--fan-arc, 0px), 0) rotate(var(--fan-angle, 0deg)) scale(1);
+  }
+}
+.opponent-mini-card.is-moved-target {
+  z-index: 6;
+  animation: oppCardLand 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes oppCardSortWave {
+  0%,
+  100% {
+    transform: translate3d(0, var(--fan-arc, 0px), 0) rotate(var(--fan-angle, 0deg));
+  }
+  45% {
+    transform: translate3d(0, -8px, 14px) rotateY(28deg) scale(1.12);
+  }
+}
+.opponent-hand-fan.is-sorting .opponent-mini-card {
+  animation: oppCardSortWave 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--opp-delay, 0ms);
+}
+.opponent-motion-tag {
+  margin-top: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--background) 88%, transparent);
+  border: 1px solid color-mix(in oklch, var(--gold) 45%, transparent);
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--gold);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 .opponents {
   display: flex;
@@ -2067,11 +2188,11 @@
     margin: 4px auto 8px;
   }
   .content:has(.table-area) .table-area {
-    min-height: 335px;
+    min-height: 368px;
     margin: 0 auto;
     border-radius: 96px;
     border-width: 7px;
-    padding: 44px 36px;
+    padding: 58px 36px 44px;
   }
   .content:has(.table-area) .table-seat {
     min-width: 78px;
@@ -2092,6 +2213,27 @@
   .content:has(.table-area) .table-seat small,
   .content:has(.table-area) .table-seat-cards {
     font-size: 9px;
+  }
+  .content:has(.table-area) .opponent-hand-dock {
+    top: calc(100% + 5px);
+  }
+  .content:has(.table-area) .opponent-hand-fan {
+    padding: 0;
+  }
+  .content:has(.table-area) .opponent-mini-card {
+    width: 19px;
+    height: 28px;
+    border-radius: 3px;
+    padding: 1.5px;
+  }
+  .content:has(.table-area) .opponent-mini-card + .opponent-mini-card {
+    margin-left: -10px;
+  }
+  .content:has(.table-area) .opponent-mini-card-inner {
+    font-size: 8px;
+  }
+  .content:has(.table-area) .opponent-motion-tag {
+    font-size: 8px;
   }
   .content:has(.table-area) .waiting-message {
     padding: 12px 6px;

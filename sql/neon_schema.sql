@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS public.lobby_members (
   waiting_next_round boolean NOT NULL DEFAULT false,
   abandoned boolean NOT NULL DEFAULT false,
   left_at timestamptz,
+  hand_motion jsonb,
   last_seen_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (lobby_id, user_id),
   UNIQUE (lobby_id, seat)
@@ -48,6 +49,9 @@ ALTER TABLE public.lobby_members
 
 ALTER TABLE public.lobby_members
   ADD COLUMN IF NOT EXISTS left_at timestamptz;
+
+ALTER TABLE public.lobby_members
+  ADD COLUMN IF NOT EXISTS hand_motion jsonb;
 
 ALTER TABLE public.lobby_members
   ADD COLUMN IF NOT EXISTS last_seen_at timestamptz NOT NULL DEFAULT now();
@@ -493,7 +497,7 @@ BEGIN
   SELECT array_agg(v ORDER BY random()) INTO d FROM generate_series(0, 103) v;
 
   UPDATE public.lobby_members
-  SET hand = '{}'
+  SET hand = '{}', hand_motion = NULL
   WHERE lobby_id = p_room AND (abandoned OR eliminated OR waiting_next_match OR waiting_next_round);
 
   FOR x IN
@@ -507,7 +511,7 @@ BEGIN
     ORDER BY seat
   LOOP
     UPDATE public.lobby_members
-    SET hand = d[1:9]
+    SET hand = d[1:9], hand_motion = NULL
     WHERE lobby_id = p_room AND user_id = x.user_id;
     d := d[10:cardinality(d)];
   END LOOP;
@@ -1045,7 +1049,7 @@ BEGIN
     END IF;
 
     UPDATE public.lobby_members
-    SET hand = h
+    SET hand = h, hand_motion = NULL
     WHERE lobby_id = v_room AND user_id = p_player_id;
 
     UPDATE public.lobby_members
@@ -1181,7 +1185,7 @@ BEGIN
     END IF;
 
     UPDATE public.lobby_members
-    SET hand = h
+    SET hand = h, hand_motion = NULL
     WHERE lobby_id = v_room AND user_id = p_player_id;
 
     UPDATE public.lobby_members
@@ -1232,7 +1236,7 @@ BEGIN
     h := array_remove(h, card);
 
     UPDATE public.lobby_members
-    SET hand = h
+    SET hand = h, hand_motion = NULL
     WHERE lobby_id = v_room AND user_id = p_player_id;
 
     SELECT user_id INTO next_uid
@@ -1332,6 +1336,12 @@ BEGIN
             'waiting_next_match', waiting_next_match,
             'waiting_next_round', waiting_next_round,
             'left_at', left_at,
+            'hand_motion', CASE
+              WHEN hand_motion IS NOT NULL
+                AND coalesce((hand_motion->>'updated_at')::timestamptz, to_timestamp(0)) > now() - interval '8 seconds'
+              THEN hand_motion
+              ELSE NULL
+            END,
             'abandoned', abandoned,
             'card_count', cardinality(hand),
             'hand', CASE
@@ -1348,5 +1358,54 @@ BEGIN
       WHERE lobby_id = p_room
     )
   );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.pife_hand_motion(
+  p_room uuid,
+  p_player_id uuid,
+  p_player_secret uuid,
+  p_kind text,
+  p_from_idx integer DEFAULT NULL,
+  p_to_idx integer DEFAULT NULL,
+  p_seq bigint DEFAULT NULL
+)
+RETURNS void
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_kind text := lower(trim(coalesce(p_kind, 'idle')));
+BEGIN
+  IF p_room IS NULL OR p_player_id IS NULL OR p_player_secret IS NULL THEN
+    RETURN;
+  END IF;
+  IF v_kind NOT IN ('idle', 'drag_hand', 'drag_table', 'reorder', 'sort') THEN
+    RETURN;
+  END IF;
+
+  IF v_kind = 'idle' THEN
+    UPDATE public.lobby_members
+    SET hand_motion = NULL, last_seen_at = now()
+    WHERE lobby_id = p_room
+      AND user_id = p_player_id
+      AND player_secret = p_player_secret
+      AND NOT abandoned;
+    RETURN;
+  END IF;
+
+  UPDATE public.lobby_members
+  SET
+    hand_motion = jsonb_build_object(
+      'kind', v_kind,
+      'from_idx', GREATEST(0, LEAST(9, coalesce(p_from_idx, 0))),
+      'to_idx', GREATEST(0, LEAST(9, coalesce(p_to_idx, coalesce(p_from_idx, 0)))),
+      'seq', coalesce(p_seq, (extract(epoch from now()) * 1000)::bigint),
+      'updated_at', now()
+    ),
+    last_seen_at = now()
+  WHERE lobby_id = p_room
+    AND user_id = p_player_id
+    AND player_secret = p_player_secret
+    AND NOT abandoned;
 END;
 $$;

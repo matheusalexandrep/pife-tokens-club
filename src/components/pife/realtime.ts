@@ -2,14 +2,20 @@ import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { roomRevision } from "@/lib/pife/game.functions";
+import type { HandMotion } from "@/lib/pife/types";
 import { usePlayer } from "./player-context";
 
-export function useLobbyUpdates(room?: string) {
+export function useLobbyUpdates(
+  room?: string,
+  onMotions?: (motions: Record<string, HandMotion>) => void,
+) {
   const query = useQueryClient();
   const checkRevision = useServerFn(roomRevision);
   const { player } = usePlayer();
   const [connected, setConnected] = useState(true);
   const lastRevision = useRef<string | null>(null);
+  const onMotionsRef = useRef(onMotions);
+  onMotionsRef.current = onMotions;
 
   useEffect(() => {
     let active = true;
@@ -39,6 +45,9 @@ export function useLobbyUpdates(room?: string) {
         });
         if (!active) return;
         setConnected(true);
+        if (info?.motions && onMotionsRef.current) {
+          onMotionsRef.current(info.motions);
+        }
         const signature = info ? `${info.revision}:${info.status}:${info.player_count}` : "missing";
         if (lastRevision.current !== null && lastRevision.current !== signature) {
           refresh();
@@ -49,7 +58,7 @@ export function useLobbyUpdates(room?: string) {
       }
     };
 
-    const intervalMs = room ? 1500 : 4000;
+    const intervalMs = room ? 750 : 4000;
     const timer = setInterval(() => {
       void poll();
     }, intervalMs);

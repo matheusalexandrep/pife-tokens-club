@@ -53,7 +53,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
-import { gameAction, roomState } from "@/lib/pife/game.functions";
+import { gameAction, reportHandMotion, roomState } from "@/lib/pife/game.functions";
 import {
   buildOrderedTableSeats,
   canWinHand,
@@ -70,6 +70,8 @@ import {
   TURN_CRITICAL_SECONDS,
   TURN_TIMEOUT_SECONDS,
   TURN_WARNING_SECONDS,
+  type HandMotion,
+  type HandMotionKind,
 } from "@/lib/pife/types";
 import { toast } from "sonner";
 
@@ -93,6 +95,8 @@ export const Route = createFileRoute("/sala/$roomId")({
 type DragState = {
   source: "hand" | "deck" | "discard";
   cardId: number | null;
+  dragStartIdx: number;
+  dragCurrentIdx: number;
   startX: number;
   startY: number;
   x: number;
@@ -148,9 +152,13 @@ function GameRoom() {
   const { player, ready, hasName, setName } = usePlayer();
   const get = useServerFn(roomState);
   const act = useServerFn(gameAction);
+  const sendMotion = useServerFn(reportHandMotion);
   const query = useQueryClient();
   const navigate = useNavigate();
-  const connected = useLobbyUpdates(roomId);
+  const [liveMotions, setLiveMotions] = useState<Record<string, HandMotion>>({});
+  const [opponentMovedSlot, setOpponentMovedSlot] = useState<Record<string, number>>({});
+  const [opponentSorting, setOpponentSorting] = useState<Record<string, boolean>>({});
+  const connected = useLobbyUpdates(roomId, setLiveMotions);
 
   const {
     data: room,
@@ -212,6 +220,10 @@ function GameRoom() {
   const dealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sortTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const turnAlertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const idleMotionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastMotionSentRef = useRef<{ sig: string; at: number }>({ sig: "", at: 0 });
+  const seenMotionSeqRef = useRef<Map<string, number>>(new Map());
+  const oppTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const prevTableSnapshotRef = useRef<{
     round: number;
     phase: string;
@@ -328,12 +340,50 @@ function GameRoom() {
     () => () => {
       for (const timer of flightTimersRef.current) clearTimeout(timer);
       flightTimersRef.current.clear();
+      for (const timer of oppTimersRef.current) clearTimeout(timer);
+      oppTimersRef.current.clear();
       if (arrivalTimerRef.current) clearTimeout(arrivalTimerRef.current);
       if (dealTimerRef.current) clearTimeout(dealTimerRef.current);
       if (sortTimerRef.current) clearTimeout(sortTimerRef.current);
       if (turnAlertTimerRef.current) clearTimeout(turnAlertTimerRef.current);
+      if (idleMotionTimerRef.current) clearTimeout(idleMotionTimerRef.current);
     },
     [],
+  );
+
+  const emitHandMotion = useCallback(
+    (kind: HandMotionKind, fromIdx?: number, toIdx?: number, force = false) => {
+      if (!player || room?.lobby.status !== "playing" || ownSittingOut || ownEliminated) return;
+      const now = Date.now();
+      const sig = `${kind}:${fromIdx ?? ""}:${toIdx ?? ""}`;
+      if (
+        !force &&
+        lastMotionSentRef.current.sig === sig &&
+        now - lastMotionSentRef.current.at < 350
+      ) {
+        return;
+      }
+      if (!force && kind === "drag_hand" && now - lastMotionSentRef.current.at < 260) {
+        return;
+      }
+      lastMotionSentRef.current = { sig, at: now };
+      if (idleMotionTimerRef.current) {
+        clearTimeout(idleMotionTimerRef.current);
+        idleMotionTimerRef.current = null;
+      }
+      void sendMotion({
+        data: {
+          room: roomId,
+          player_id: player.id,
+          player_secret: player.secret,
+          kind,
+          ...(fromIdx !== undefined ? { from_idx: Math.max(0, Math.min(9, fromIdx)) } : {}),
+          ...(toIdx !== undefined ? { to_idx: Math.max(0, Math.min(9, toIdx)) } : {}),
+          seq: now,
+        },
+      });
+    },
+    [ownEliminated, ownSittingOut, player, room?.lobby.status, roomId, sendMotion],
   );
 
   useEffect(() => {
@@ -433,12 +483,18 @@ function GameRoom() {
 
     const deckRect = deckPileRef.current?.getBoundingClientRect();
     const discardRect = discardPileRef.current?.getBoundingClientRect();
-    const findSeatRect = (userId: string | null) =>
-      userId
-        ? (tableAreaRef.current
-            ?.querySelector<HTMLElement>(`[data-seat-user="${userId}"]`)
-            ?.getBoundingClientRect() ?? null)
-        : null;
+    const findSeatRect = (userId: string | null) => {
+      if (!userId || !tableAreaRef.current) return null;
+      const fanEl = tableAreaRef.current.querySelector<HTMLElement>(
+        `[data-seat-user="${userId}"] .opponent-hand-fan`,
+      );
+      if (fanEl) return fanEl.getBoundingClientRect();
+      return (
+        tableAreaRef.current
+          .querySelector<HTMLElement>(`[data-seat-user="${userId}"]`)
+          ?.getBoundingClientRect() ?? null
+      );
+    };
 
     // 1. Opponent drew from deck or picked up discard
     if (
@@ -536,6 +592,75 @@ function GameRoom() {
       }
     }
   }, [launchFlight, player?.id, room, soundOn]);
+
+  // Animate live opponent hand reorders and sort waves when liveMotions updates
+  useEffect(() => {
+    if (!room || room.lobby.status !== "playing") return;
+    for (const [uid, motion] of Object.entries(liveMotions)) {
+      if (uid === player?.id || !motion) continue;
+      const prevSeq = seenMotionSeqRef.current.get(uid);
+      if (prevSeq === motion.seq) continue;
+      seenMotionSeqRef.current.set(uid, motion.seq);
+
+      if (motion.kind === "reorder" && motion.from_idx !== motion.to_idx) {
+        const fromEl = tableAreaRef.current?.querySelector<HTMLElement>(
+          `[data-seat-user="${uid}"] [data-opp-card-index="${motion.from_idx}"]`,
+        );
+        const toEl = tableAreaRef.current?.querySelector<HTMLElement>(
+          `[data-seat-user="${uid}"] [data-opp-card-index="${motion.to_idx}"]`,
+        );
+        if (fromEl && toEl) {
+          const fr = fromEl.getBoundingClientRect();
+          const tr = toEl.getBoundingClientRect();
+          launchFlight(
+            null,
+            {
+              x: fr.left,
+              y: fr.top - 6,
+              width: Math.max(22, fr.width),
+              height: Math.max(32, fr.height),
+            },
+            { x: tr.left, y: tr.top },
+            {
+              fromRotateX: -20,
+              fromRotateY: motion.to_idx > motion.from_idx ? 22 : -22,
+              fromRotateZ: motion.to_idx > motion.from_idx ? 10 : -10,
+              toRotateX: 0,
+              toRotateY: 0,
+              toRotateZ: 0,
+              startFaceDown: true,
+              endFaceDown: true,
+              scaleFrom: 1.24,
+              scaleTo: 1,
+            },
+          );
+        }
+        setOpponentMovedSlot((prev) => ({ ...prev, [uid]: motion.to_idx }));
+        const t = setTimeout(() => {
+          oppTimersRef.current.delete(t);
+          setOpponentMovedSlot((prev) => {
+            if (prev[uid] !== motion.to_idx) return prev;
+            const next = { ...prev };
+            delete next[uid];
+            return next;
+          });
+        }, 420);
+        oppTimersRef.current.add(t);
+      } else if (motion.kind === "sort") {
+        setOpponentSorting((prev) => ({ ...prev, [uid]: true }));
+        const t = setTimeout(() => {
+          oppTimersRef.current.delete(t);
+          setOpponentSorting((prev) => {
+            if (!prev[uid]) return prev;
+            const next = { ...prev };
+            delete next[uid];
+            return next;
+          });
+        }, 560);
+        oppTimersRef.current.add(t);
+      }
+    }
+  }, [launchFlight, liveMotions, player?.id, room]);
 
   const action = useCallback(
     async (
@@ -1011,9 +1136,12 @@ function GameRoom() {
     const rawOffsetY = e.clientY - rect.top;
     const offsetX = rawOffsetX >= 0 && rawOffsetX <= rect.width ? rawOffsetX : rect.width / 2;
     const offsetY = rawOffsetY >= 0 && rawOffsetY <= rect.height ? rawOffsetY : rect.height / 2;
+    const startIdx = source === "hand" && cardId !== null ? Math.max(0, hand.indexOf(cardId)) : 0;
     setDragState({
       source,
       cardId,
+      dragStartIdx: startIdx,
+      dragCurrentIdx: startIdx,
       startX: e.clientX,
       startY: e.clientY,
       x: e.clientX,
@@ -1057,13 +1185,16 @@ function GameRoom() {
       const tiltX = Math.max(-24, Math.min(24, curr.tiltX * 0.62 - dy * 0.85));
 
       let overZone: "none" | "table" | "hand" = "none";
+      let nextIdx = curr.dragCurrentIdx;
       if (curr.source === "hand") {
-        if (
-          canDiscard &&
-          (isInside(discardPileRef.current, e.clientX, e.clientY, 36) ||
-            isInside(tableAreaRef.current, e.clientX, e.clientY, 8))
-        ) {
+        const pullingTowardTable =
+          isInside(discardPileRef.current, e.clientX, e.clientY, 36) ||
+          isInside(tableAreaRef.current, e.clientX, e.clientY, 8);
+        if (canDiscard && pullingTowardTable) {
           overZone = "table";
+          emitHandMotion("drag_table", nextIdx, nextIdx, curr.overZone !== "table");
+        } else if (pullingTowardTable) {
+          emitHandMotion("drag_table", nextIdx, nextIdx, curr.overZone !== "table");
         } else if (isInside(handAreaRef.current, e.clientX, e.clientY, 24)) {
           overZone = "hand";
           if (curr.cardId !== null && handAreaRef.current) {
@@ -1078,7 +1209,9 @@ function GameRoom() {
                 break;
               }
             }
-            if (targetIndex !== -1) {
+            if (targetIndex !== -1 && targetIndex !== nextIdx) {
+              const prevIdx = nextIdx;
+              nextIdx = targetIndex;
               const draggedId = curr.cardId;
               setHand((prev) => {
                 const fromIdx = prev.indexOf(draggedId);
@@ -1088,8 +1221,13 @@ function GameRoom() {
                 next.splice(targetIndex, 0, draggedId);
                 return next;
               });
+              emitHandMotion("reorder", prevIdx, targetIndex, true);
+            } else {
+              emitHandMotion("drag_hand", nextIdx, nextIdx, false);
             }
           }
+        } else {
+          emitHandMotion("drag_hand", nextIdx, nextIdx, false);
         }
       } else {
         const pulledDown = e.clientY - curr.startY > 55;
@@ -1100,6 +1238,7 @@ function GameRoom() {
 
       setDragState({
         ...curr,
+        dragCurrentIdx: nextIdx,
         x: e.clientX,
         y: e.clientY,
         tilt,
@@ -1148,6 +1287,14 @@ function GameRoom() {
           }
           void action("discard", undefined, curr.cardId);
         } else {
+          if (curr.dragStartIdx !== curr.dragCurrentIdx) {
+            emitHandMotion("reorder", curr.dragStartIdx, curr.dragCurrentIdx, true);
+            idleMotionTimerRef.current = setTimeout(() => {
+              emitHandMotion("idle", undefined, undefined, true);
+            }, 1100);
+          } else {
+            emitHandMotion("idle", undefined, undefined, true);
+          }
           // Snap-back 3D flight to its slot in hand
           const slotEl = handAreaRef.current?.querySelector<HTMLElement>(
             `[data-card-id="${curr.cardId}"]`,
@@ -1243,6 +1390,7 @@ function GameRoom() {
     canDiscard,
     canStealWin,
     drawEnabled,
+    emitHandMotion,
     getHandTargetPoint,
     launchFlight,
     soundOn,
@@ -1609,7 +1757,78 @@ function GameRoom() {
                             !p.abandoned &&
                             !waiting &&
                             !waitingRound && (
-                              <span className="table-seat-cards">{p.card_count} cartas</span>
+                              <>
+                                <span className="table-seat-cards">{p.card_count} cartas</span>
+                                {!isSelf &&
+                                  p.card_count > 0 &&
+                                  (() => {
+                                    const motion = liveMotions[p.user_id] ?? p.hand_motion ?? null;
+                                    const dx = 50 - position.left;
+                                    const dy = 50 - position.top;
+                                    const mag = Math.hypot(dx, dy) || 1;
+                                    const pullX = Math.round((dx / mag) * 34);
+                                    const pullY = Math.round((dy / mag) * 30);
+                                    const count = Math.min(10, p.card_count);
+                                    const mid = (count - 1) / 2;
+                                    const movedIdx = opponentMovedSlot[p.user_id];
+                                    const isSorting = Boolean(opponentSorting[p.user_id]);
+                                    return (
+                                      <div className="opponent-hand-dock">
+                                        <div
+                                          className={`opponent-hand-fan ${isSorting ? "is-sorting" : ""}`}
+                                          aria-label={`${p.card_count} cartas viradas de ${displayName}`}
+                                        >
+                                          {Array.from({ length: count }, (_, cardIdx) => {
+                                            const offset = cardIdx - mid;
+                                            const angle = offset * 3.8;
+                                            const arc = Math.abs(offset) * 1.1;
+                                            const isPullingTable =
+                                              motion?.kind === "drag_table" &&
+                                              motion.from_idx === cardIdx;
+                                            const isHoldingHand =
+                                              motion?.kind === "drag_hand" &&
+                                              motion.from_idx === cardIdx;
+                                            const isMovedTarget = movedIdx === cardIdx;
+                                            return (
+                                              <span
+                                                key={cardIdx}
+                                                data-opp-card-index={cardIdx}
+                                                className={`opponent-mini-card ${
+                                                  isPullingTable
+                                                    ? "is-dragging-table"
+                                                    : isHoldingHand
+                                                      ? "is-dragging-hand"
+                                                      : ""
+                                                } ${isMovedTarget ? "is-moved-target" : ""}`.trim()}
+                                                style={
+                                                  {
+                                                    "--fan-angle": `${angle.toFixed(1)}deg`,
+                                                    "--fan-arc": `${arc.toFixed(1)}px`,
+                                                    "--pull-x": `${pullX}px`,
+                                                    "--pull-y": `${pullY}px`,
+                                                    "--opp-delay": `${cardIdx * 24}ms`,
+                                                  } as CSSProperties
+                                                }
+                                              >
+                                                <span className="opponent-mini-card-inner">♠</span>
+                                              </span>
+                                            );
+                                          })}
+                                        </div>
+                                        {motion?.kind === "drag_table" && (
+                                          <span className="opponent-motion-tag">
+                                            Levando carta à mesa…
+                                          </span>
+                                        )}
+                                        {motion?.kind === "reorder" && (
+                                          <span className="opponent-motion-tag">
+                                            Organizando mão…
+                                          </span>
+                                        )}
+                                      </div>
+                                    );
+                                  })()}
+                              </>
                             )}
                         </div>
                       );
@@ -1941,6 +2160,7 @@ function GameRoom() {
                               setHand(orderCards(hand));
                               setSelected(null);
                               setSortingWave(true);
+                              emitHandMotion("sort", 0, Math.max(0, hand.length - 1), true);
                               if (sortTimerRef.current) clearTimeout(sortTimerRef.current);
                               sortTimerRef.current = setTimeout(() => setSortingWave(false), 550);
                             }}
