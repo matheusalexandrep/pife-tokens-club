@@ -1,9 +1,11 @@
 import { describe, it, expect } from "vitest";
 import {
+  buildOrderedTableSeats,
   canWinHand,
   canWinWithDiscard,
   cardInfo,
   EMPTY_LOBBY_TTL_SECONDS,
+  getTableSeatPositions,
   isLobbyVisible,
   isValidMeld,
   LOBBY_CAPACITIES,
@@ -160,5 +162,52 @@ describe("Winning hand detection", () => {
     expect(isValidMeld([12, 0, 1])).toBe(false); // K-A-2♣
     // Full 9-card hand using Q-K-A♥ (37,38,26) + A-2-3♣ (0,1,2) + 8-9-10♣ (7,8,9)
     expect(canWinHand([37, 38, 26, 0, 1, 2, 7, 8, 9], 9)).toBe(true);
+  });
+});
+
+describe("Adaptive oval table seat layout", () => {
+  it("provides distinct perimeter positions for 2 to 6 players with viewer at bottom center", () => {
+    for (const count of [2, 3, 4, 5, 6]) {
+      const positions = getTableSeatPositions(count);
+      expect(positions).toHaveLength(count);
+      expect(positions[0]).toEqual({ left: 50, top: 98 });
+    }
+  });
+
+  it("rotates seats clockwise so the current player is always at bottom center and adapts to active players", () => {
+    const players = [
+      {
+        user_id: "u0",
+        player_name: "Ana",
+        seat: 0,
+        hand: [],
+        points: 10,
+        abandoned: false,
+        card_count: 9,
+      },
+      {
+        user_id: "u1",
+        player_name: "Bia",
+        seat: 1,
+        hand: [],
+        points: 10,
+        abandoned: false,
+        card_count: 9,
+      },
+      {
+        user_id: "u2",
+        player_name: "Caio",
+        seat: 2,
+        hand: [],
+        points: 10,
+        abandoned: false,
+        card_count: 9,
+      },
+    ];
+    // 6-capacity room playing with 3 active players adapts to 3-seat triangle with u1 at bottom center
+    const ordered = buildOrderedTableSeats(players, 6, "playing", "u1");
+    expect(ordered).toHaveLength(3);
+    expect(ordered.map((s) => s.player?.user_id)).toEqual(["u1", "u2", "u0"]);
+    expect(ordered[0]?.position).toEqual({ left: 50, top: 98 });
   });
 });

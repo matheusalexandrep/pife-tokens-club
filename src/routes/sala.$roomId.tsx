@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/dialog";
 import { gameAction, roomState } from "@/lib/pife/game.functions";
 import {
+  buildOrderedTableSeats,
   canWinHand,
   canWinWithDiscard,
   lobbyEmptyRemainingSeconds,
@@ -297,6 +298,9 @@ function GameRoom() {
   );
 
   const isRoundEnd = room?.lobby.status === "playing" && room.phase === "round_end";
+  const tableSeats = room
+    ? buildOrderedTableSeats(room.players, room.lobby.capacity, room.lobby.status, player?.id)
+    : [];
 
   return (
     <AppShell title="Mesa de Pife">
@@ -578,32 +582,32 @@ function GameRoom() {
               </>
             ) : (
               <>
-                <div className="table-area">
-                  <div className="opponents">
-                    {Array.from({ length: room.lobby.capacity }, (_, seat) => {
-                      const p = room.players.find((x) => x.seat === seat);
+                <div className="table-stage">
+                  <div className="table-area">
+                    {tableSeats.map(({ seat, player: p, position }) => {
                       const waiting = Boolean(p?.waiting_next_match);
                       const eliminated = Boolean(p && !waiting && (p.eliminated || p.points <= 0));
+                      const isSelf = Boolean(p && p.user_id === player?.id);
+                      const isCurrent = Boolean(
+                        p && room.lobby.status === "playing" && p.user_id === room.turn_id,
+                      );
                       const displayName = p ? playerDisplayName(p) : "Lugar livre";
                       return (
                         <div
-                          className={`player-slot ${p?.user_id === room.turn_id ? "current" : ""} ${p && (eliminated || p.abandoned || waiting) ? "opacity-60" : ""}`}
-                          key={seat}
+                          className={`table-seat ${isCurrent ? "current" : ""} ${isSelf ? "self" : ""} ${!p ? "empty" : ""} ${p && (eliminated || p.abandoned || waiting) ? "opacity-60" : ""}`}
+                          style={{ left: `${position.left}%`, top: `${position.top}%` }}
+                          key={p ? p.user_id : `empty-${seat}`}
                         >
                           <span className="avatar">
-                            {p ? playerInitials(displayName) : <Users size={19} />}
+                            {p ? playerInitials(displayName) : <Users size={15} />}
                           </span>
-                          <p>
-                            {p
-                              ? p.user_id === player?.id
-                                ? `${displayName} (Você)`
-                                : displayName
-                              : "Lugar livre"}
+                          <p title={displayName}>
+                            {p ? (isSelf ? `${displayName} (Você)` : displayName) : "Lugar livre"}
                           </p>
                           <small>
                             {p
                               ? waiting
-                                ? "Na fila · próxima partida"
+                                ? "Na fila"
                                 : `${tokenFormat(p.points)} tokens${
                                     p.abandoned ? " · Saiu" : eliminated ? " · Eliminado" : ""
                                   }`
@@ -614,88 +618,90 @@ function GameRoom() {
                             !eliminated &&
                             !p.abandoned &&
                             !waiting && (
-                              <p className="text-muted-foreground">{p.card_count} cartas</p>
+                              <span className="table-seat-cards">{p.card_count} cartas</span>
                             )}
                         </div>
                       );
                     })}
-                  </div>
-                  {room.lobby.status === "waiting" ? (
-                    <div className="waiting-message">
-                      <h2>Boas partidas começam com companhia.</h2>
-                      <p>
-                        {room.lobby.player_count}/{room.lobby.capacity} jogadores na mesa ·{" "}
-                        {tokenFormat(matchTokens)} tokens iniciais (-{tokenFormat(lossPenalty)} por
-                        vitória).
-                      </p>
-                      {emptySeconds !== null && emptySeconds > 0 && (
-                        <p className="text-gold mt-3 flex items-center justify-center gap-1.5">
-                          <Clock size={13} />
-                          Sala vazia · será removida em {emptySeconds}s
-                        </p>
-                      )}
-                      {isHost ? (
-                        <>
-                          <Button
-                            className="mt-6"
-                            disabled={busy || room.lobby.player_count < 2}
-                            onClick={() => action("start")}
-                          >
-                            {room.lobby.player_count < 2
-                              ? "Aguardando pelo menos 2 jogadores"
-                              : "Iniciar partida"}
-                            <ArrowRightIcon />
-                          </Button>
-                          {room.lobby.player_count >= 2 &&
-                            room.lobby.player_count < room.lobby.capacity && (
-                              <p className="mt-3 text-xs text-muted-foreground">
-                                Você já pode iniciar agora — quem entrar depois aguarda a partida
-                                terminar para entrar na mesa.
-                              </p>
-                            )}
-                        </>
+                    <div className="table-center">
+                      {room.lobby.status === "waiting" ? (
+                        <div className="waiting-message">
+                          <h2>Boas partidas começam com companhia.</h2>
+                          <p>
+                            {room.lobby.player_count}/{room.lobby.capacity} jogadores na mesa ·{" "}
+                            {tokenFormat(matchTokens)} tokens iniciais (-{tokenFormat(lossPenalty)}{" "}
+                            por vitória).
+                          </p>
+                          {emptySeconds !== null && emptySeconds > 0 && (
+                            <p className="text-gold mt-3 flex items-center justify-center gap-1.5">
+                              <Clock size={13} />
+                              Sala vazia · será removida em {emptySeconds}s
+                            </p>
+                          )}
+                          {isHost ? (
+                            <>
+                              <Button
+                                className="mt-5"
+                                disabled={busy || room.lobby.player_count < 2}
+                                onClick={() => action("start")}
+                              >
+                                {room.lobby.player_count < 2
+                                  ? "Aguardando pelo menos 2 jogadores"
+                                  : "Iniciar partida"}
+                                <ArrowRightIcon />
+                              </Button>
+                              {room.lobby.player_count >= 2 &&
+                                room.lobby.player_count < room.lobby.capacity && (
+                                  <p className="mt-3 text-xs text-muted-foreground">
+                                    Você já pode iniciar agora — quem entrar depois aguarda a
+                                    partida terminar para entrar na mesa.
+                                  </p>
+                                )}
+                            </>
+                          ) : (
+                            <p className="mt-5">O anfitrião vai iniciar a rodada.</p>
+                          )}
+                        </div>
                       ) : (
-                        <p className="mt-6">O anfitrião vai iniciar a rodada.</p>
+                        <>
+                          <div className="deck-area">
+                            <div className="deck-pile">
+                              <Button
+                                variant="card"
+                                className="card-back"
+                                aria-label="Comprar do monte"
+                                disabled={!drawEnabled || busy}
+                                onClick={() => action("draw")}
+                              >
+                                <span>♠</span>
+                              </Button>
+                              <small>MONTE · {room.deck_count} cartas</small>
+                            </div>
+                            <div className="deck-pile">
+                              {room.top_discard !== null ? (
+                                <PlayingCard
+                                  id={room.top_discard}
+                                  onClick={() => {
+                                    if (busy) return;
+                                    if (drawEnabled) void action("pickup");
+                                    else if (canStealWin) void action("win_discard");
+                                  }}
+                                />
+                              ) : (
+                                <div className="playing-card bg-secondary" />
+                              )}
+                              <small>LIXEIRA</small>
+                            </div>
+                          </div>
+                          <div className="game-pot">
+                            <Coins size={13} className="inline mr-2" />
+                            Rodada {roundNumber} · -{tokenFormat(lossPenalty)}{" "}
+                            {lossPenalty === 1 ? "token" : "tokens"} por vitória do oponente
+                          </div>
+                        </>
                       )}
                     </div>
-                  ) : (
-                    <>
-                      <div className="deck-area">
-                        <div className="deck-pile">
-                          <Button
-                            variant="card"
-                            className="card-back"
-                            aria-label="Comprar do monte"
-                            disabled={!drawEnabled || busy}
-                            onClick={() => action("draw")}
-                          >
-                            <span>♠</span>
-                          </Button>
-                          <small>MONTE · {room.deck_count} cartas</small>
-                        </div>
-                        <div className="deck-pile">
-                          {room.top_discard !== null ? (
-                            <PlayingCard
-                              id={room.top_discard}
-                              onClick={() => {
-                                if (busy) return;
-                                if (drawEnabled) void action("pickup");
-                                else if (canStealWin) void action("win_discard");
-                              }}
-                            />
-                          ) : (
-                            <div className="playing-card bg-secondary" />
-                          )}
-                          <small>LIXEIRA</small>
-                        </div>
-                      </div>
-                      <div className="game-pot">
-                        <Coins size={13} className="inline mr-2" />
-                        Rodada {roundNumber} · -{tokenFormat(lossPenalty)}{" "}
-                        {lossPenalty === 1 ? "token" : "tokens"} por vitória do oponente
-                      </div>
-                    </>
-                  )}
+                  </div>
                 </div>
                 {room.lobby.status === "playing" && (
                   <>

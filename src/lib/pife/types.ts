@@ -216,3 +216,85 @@ export function canWinWithDiscard(
   }
   return false;
 }
+
+export type TableSeatPosition = { left: number; top: number };
+
+const SEAT_LAYOUTS: Record<number, TableSeatPosition[]> = {
+  1: [{ left: 50, top: 98 }],
+  2: [
+    { left: 50, top: 98 },
+    { left: 50, top: 2 },
+  ],
+  3: [
+    { left: 50, top: 98 },
+    { left: 18, top: 12 },
+    { left: 82, top: 12 },
+  ],
+  4: [
+    { left: 50, top: 98 },
+    { left: 2, top: 50 },
+    { left: 50, top: 2 },
+    { left: 98, top: 50 },
+  ],
+  5: [
+    { left: 50, top: 98 },
+    { left: 4, top: 64 },
+    { left: 20, top: 8 },
+    { left: 80, top: 8 },
+    { left: 96, top: 64 },
+  ],
+  6: [
+    { left: 50, top: 98 },
+    { left: 6, top: 74 },
+    { left: 14, top: 14 },
+    { left: 50, top: 2 },
+    { left: 86, top: 14 },
+    { left: 94, top: 74 },
+  ],
+};
+
+export function getTableSeatPositions(count: number): TableSeatPosition[] {
+  const clamped = Math.max(1, Math.min(6, count));
+  return SEAT_LAYOUTS[clamped] ?? SEAT_LAYOUTS[2] ?? [{ left: 50, top: 98 }];
+}
+
+export type OrderedTableSeat = {
+  seat: number;
+  player: Player | null;
+  position: TableSeatPosition;
+};
+
+export function buildOrderedTableSeats(
+  players: Player[],
+  capacity: number,
+  status: string,
+  ownUserId?: string | null,
+): OrderedTableSeat[] {
+  const bySeat = new Map(players.map((p) => [p.seat, p]));
+  const own = players.find((p) => p.user_id === ownUserId);
+
+  let rawSeats: Array<{ seat: number; player: Player | null }>;
+  if (status === "playing") {
+    const seated = players.filter((p) => !p.abandoned).sort((a, b) => a.seat - b.seat);
+    const list = seated.length >= 2 ? seated : [...players].sort((a, b) => a.seat - b.seat);
+    rawSeats = list.map((p) => ({ seat: p.seat, player: p }));
+  } else {
+    rawSeats = Array.from({ length: capacity }, (_, seat) => ({
+      seat,
+      player: bySeat.get(seat) ?? null,
+    }));
+  }
+
+  if (own) {
+    const ownIdx = rawSeats.findIndex((s) => s.player?.user_id === own.user_id);
+    if (ownIdx > 0) {
+      rawSeats = [...rawSeats.slice(ownIdx), ...rawSeats.slice(0, ownIdx)];
+    }
+  }
+
+  const positions = getTableSeatPositions(rawSeats.length);
+  return rawSeats.map((entry, idx) => ({
+    ...entry,
+    position: positions[idx] ?? { left: 50, top: 50 },
+  }));
+}
