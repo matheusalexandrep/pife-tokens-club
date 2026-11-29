@@ -1,7 +1,14 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   ArrowLeft,
   Coins,
@@ -17,11 +24,19 @@ import {
   Clock,
   RotateCw,
   UserRound,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { AppShell } from "@/components/pife/app-shell";
 import { usePlayer } from "@/components/pife/player-context";
 import { PlayingCard } from "@/components/pife/playing-card";
 import { useLobbyUpdates } from "@/components/pife/realtime";
+import {
+  isSoundEnabled,
+  playTurnChime,
+  setSoundEnabled,
+  unlockTurnAudio,
+} from "@/components/pife/sound";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -63,6 +78,35 @@ export const Route = createFileRoute("/sala/$roomId")({
   component: GameRoom,
 });
 
+type DragState = {
+  source: "hand" | "deck" | "discard";
+  cardId: number | null;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  offsetX: number;
+  offsetY: number;
+  width: number;
+  height: number;
+  tilt: number;
+  active: boolean;
+  overZone: "none" | "table" | "hand";
+};
+
+type FlyingCard = {
+  key: number;
+  cardId: number | null;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  width: number;
+  height: number;
+  fromRotate: number;
+  started: boolean;
+};
+
 function GameRoom() {
   const { roomId } = Route.useParams();
   const { player, ready, hasName, setName } = usePlayer();
@@ -92,10 +136,29 @@ function GameRoom() {
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<number | null>(null);
   const [hand, setHand] = useState<number[]>([]);
-  const [drag, setDrag] = useState<number | null>(null);
+  const [dragState, setDragState] = useState<DragState | null>(null);
+  const [flyingCard, setFlyingCard] = useState<FlyingCard | null>(null);
+  const [justArrivedCard, setJustArrivedCard] = useState<number | null>(null);
   const [leave, setLeave] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [emptySeconds, setEmptySeconds] = useState<number | null>(null);
+  const [soundOn, setSoundOn] = useState(true);
+
+  useEffect(() => {
+    setSoundOn(isSoundEnabled());
+    const unlock = () => unlockTurnAudio();
+    window.addEventListener("pointerdown", unlock, { once: true });
+    return () => window.removeEventListener("pointerdown", unlock);
+  }, []);
+
+  const tableAreaRef = useRef<HTMLDivElement | null>(null);
+  const deckPileRef = useRef<HTMLDivElement | null>(null);
+  const discardPileRef = useRef<HTMLDivElement | null>(null);
+  const handAreaRef = useRef<HTMLDivElement | null>(null);
+  const pendingInsertIndexRef = useRef<number | null>(null);
+  const suppressClickRef = useRef(false);
+  const flightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const arrivalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const own = room?.players.find((p) => p.user_id === player?.id);
   const ownWaiting = Boolean(own?.waiting_next_match);
@@ -154,12 +217,39 @@ function GameRoom() {
   const handKey = own?.hand.join(",") ?? "";
   useEffect(() => {
     const next = handKey ? handKey.split(",").map(Number) : [];
-    setHand((previous) => [
-      ...previous.filter((c) => next.includes(c)),
-      ...next.filter((c) => !previous.includes(c)),
-    ]);
+    setHand((previous) => {
+      const kept = previous.filter((c) => next.includes(c));
+      const added = next.filter((c) => !previous.includes(c));
+      if (added.length === 1 && previous.length > 0) {
+        const arrived = added[0] ?? null;
+        if (arrived !== null) {
+          setJustArrivedCard(arrived);
+          if (arrivalTimerRef.current) clearTimeout(arrivalTimerRef.current);
+          arrivalTimerRef.current = setTimeout(() => setJustArrivedCard(null), 360);
+        }
+        const targetIdx = pendingInsertIndexRef.current;
+        pendingInsertIndexRef.current = null;
+        if (targetIdx !== null) {
+          const clamped = Math.max(0, Math.min(kept.length, targetIdx));
+          const merged = [...kept];
+          merged.splice(clamped, 0, ...added);
+          return merged;
+        }
+      } else {
+        pendingInsertIndexRef.current = null;
+      }
+      return [...kept, ...added];
+    });
     setSelected(null);
   }, [handKey]);
+
+  useEffect(
+    () => () => {
+      if (flightTimerRef.current) clearTimeout(flightTimerRef.current);
+      if (arrivalTimerRef.current) clearTimeout(arrivalTimerRef.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!room || room.lobby.player_count > 0) {
@@ -184,52 +274,93 @@ function GameRoom() {
     return () => clearInterval(timer);
   }, [room?.updated_at, room]);
 
-  async function action(
-    name:
-      | "start"
-      | "draw"
-      | "pickup"
-      | "discard"
-      | "win"
-      | "win_discard"
-      | "next_round"
-      | "new_match"
-      | "leave"
-      | "timeout"
-      | "join",
-    playerNameOverride?: string,
-  ) {
-    if (!player) return;
-    const activeName = (playerNameOverride ?? player.name).trim();
-    setBusy(true);
-    try {
-      const payload: Record<string, string | number | boolean> = {};
-      if (selected !== null && (name === "discard" || name === "win" || name === "win_discard")) {
-        payload["card"] = selected;
-      }
-      if (name === "join" && activeName) {
-        payload["player_name"] = activeName;
-      }
-      await act({
-        data: {
-          action: name,
-          room: roomId,
-          player_id: player.id,
-          player_secret: player.secret,
-          ...(Object.keys(payload).length > 0 ? { payload } : {}),
-        },
+  const launchFlight = useCallback(
+    (
+      cardId: number | null,
+      from: { x: number; y: number; width: number; height: number },
+      to: { x: number; y: number },
+      fromRotate = 0,
+    ) => {
+      if (flightTimerRef.current) clearTimeout(flightTimerRef.current);
+      const key = Date.now() + Math.random();
+      setFlyingCard({
+        key,
+        cardId,
+        fromX: from.x,
+        fromY: from.y,
+        toX: to.x,
+        toY: to.y,
+        width: from.width,
+        height: from.height,
+        fromRotate,
+        started: false,
       });
-      await Promise.all([
-        query.invalidateQueries({ queryKey: ["room", roomId] }),
-        query.invalidateQueries({ queryKey: ["lobbies"] }),
-      ]);
-      if (name === "leave") await navigate({ to: "/" });
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Não foi possível realizar a jogada.");
-    } finally {
-      setBusy(false);
-    }
-  }
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          setFlyingCard((curr) => (curr && curr.key === key ? { ...curr, started: true } : curr));
+        });
+      });
+      flightTimerRef.current = setTimeout(() => {
+        setFlyingCard((curr) => (curr && curr.key === key ? null : curr));
+      }, 310);
+    },
+    [],
+  );
+
+  const action = useCallback(
+    async (
+      name:
+        | "start"
+        | "draw"
+        | "pickup"
+        | "discard"
+        | "win"
+        | "win_discard"
+        | "next_round"
+        | "new_match"
+        | "leave"
+        | "timeout"
+        | "join",
+      playerNameOverride?: string,
+      cardOverride?: number,
+    ) => {
+      if (!player) return;
+      const activeName = (playerNameOverride ?? player.name).trim();
+      const chosenCard = cardOverride ?? selected;
+      setBusy(true);
+      try {
+        const payload: Record<string, string | number | boolean> = {};
+        if (
+          chosenCard !== null &&
+          (name === "discard" || name === "win" || name === "win_discard")
+        ) {
+          payload["card"] = chosenCard;
+        }
+        if (name === "join" && activeName) {
+          payload["player_name"] = activeName;
+        }
+        await act({
+          data: {
+            action: name,
+            room: roomId,
+            player_id: player.id,
+            player_secret: player.secret,
+            ...(Object.keys(payload).length > 0 ? { payload } : {}),
+          },
+        });
+        await Promise.all([
+          query.invalidateQueries({ queryKey: ["room", roomId] }),
+          query.invalidateQueries({ queryKey: ["lobbies"] }),
+        ]);
+        if (name === "leave") await navigate({ to: "/" });
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Não foi possível realizar a jogada.");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [act, navigate, player, query, roomId, selected],
+  );
 
   async function handleJoinWithName(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -242,16 +373,6 @@ function GameRoom() {
     await action("join", clean);
   }
 
-  function move(target: number) {
-    if (drag === null || drag === target) return;
-    setHand((h) => {
-      const next = h.filter((c) => c !== drag);
-      next.splice(next.indexOf(target), 0, drag);
-      return next;
-    });
-    setDrag(null);
-  }
-
   const drawEnabled =
     myTurn &&
     room?.phase === "draw" &&
@@ -259,6 +380,16 @@ function GameRoom() {
     !own?.abandoned &&
     !ownEliminated &&
     !ownWaiting;
+
+  const canDiscard = Boolean(
+    !busy &&
+    myTurn &&
+    room?.phase === "discard" &&
+    room?.lobby.status === "playing" &&
+    !own?.abandoned &&
+    !ownEliminated &&
+    !ownWaiting,
+  );
 
   const readyToWin = Boolean(
     myTurn &&
@@ -298,9 +429,317 @@ function GameRoom() {
   );
 
   const isRoundEnd = room?.lobby.status === "playing" && room.phase === "round_end";
+
+  const turnSoundKey =
+    myTurn &&
+    room?.lobby.status === "playing" &&
+    room.phase === "draw" &&
+    !own?.abandoned &&
+    !ownEliminated &&
+    !ownWaiting
+      ? `${room.round_number ?? 1}:${room.updated_at}`
+      : null;
+  const lastTurnSoundKey = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (turnSoundKey && turnSoundKey !== lastTurnSoundKey.current) {
+      lastTurnSoundKey.current = turnSoundKey;
+      if (soundOn) playTurnChime(false);
+    } else if (!turnSoundKey) {
+      lastTurnSoundKey.current = null;
+    }
+  }, [soundOn, turnSoundKey]);
+
+  const stealSoundKey =
+    canStealWin && !myTurn && room ? `${room.round_number ?? 1}:${room.top_discard}` : null;
+  const lastStealSoundKey = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (stealSoundKey && stealSoundKey !== lastStealSoundKey.current) {
+      lastStealSoundKey.current = stealSoundKey;
+      if (soundOn) playTurnChime(true);
+    } else if (!stealSoundKey) {
+      lastStealSoundKey.current = null;
+    }
+  }, [soundOn, stealSoundKey]);
+
   const tableSeats = room
     ? buildOrderedTableSeats(room.players, room.lobby.capacity, room.lobby.status, player?.id)
     : [];
+
+  const getHandTargetPoint = useCallback((clientX?: number) => {
+    const handEl = handAreaRef.current;
+    if (!handEl) return { x: window.innerWidth / 2 - 30, y: window.innerHeight - 130, index: null };
+    const cardEls = Array.from(handEl.querySelectorAll<HTMLElement>("[data-card-id]"));
+    const handRect = handEl.getBoundingClientRect();
+    if (cardEls.length === 0) {
+      return {
+        x: handRect.left + handRect.width / 2 - 30,
+        y: handRect.top + 18,
+        index: 0,
+      };
+    }
+    if (clientX === undefined) {
+      const last = cardEls[cardEls.length - 1]!.getBoundingClientRect();
+      return { x: last.right - last.width * 0.4, y: last.top, index: cardEls.length };
+    }
+    let index = cardEls.length;
+    for (let i = 0; i < cardEls.length; i++) {
+      const rect = cardEls[i]!.getBoundingClientRect();
+      if (clientX < rect.left + rect.width / 2) {
+        index = i;
+        break;
+      }
+    }
+    const refRect = cardEls[Math.min(index, cardEls.length - 1)]!.getBoundingClientRect();
+    return {
+      x: index === cardEls.length ? refRect.right - refRect.width * 0.45 : refRect.left,
+      y: refRect.top,
+      index,
+    };
+  }, []);
+
+  const triggerAnimatedDraw = useCallback(() => {
+    if (!drawEnabled || busy) return;
+    const deckRect = deckPileRef.current?.getBoundingClientRect();
+    if (deckRect) {
+      const target = getHandTargetPoint();
+      launchFlight(
+        null,
+        { x: deckRect.left, y: deckRect.top, width: deckRect.width, height: deckRect.height },
+        { x: target.x, y: target.y },
+        -6,
+      );
+    }
+    void action("draw");
+  }, [action, busy, drawEnabled, getHandTargetPoint, launchFlight]);
+
+  const triggerAnimatedPickup = useCallback(() => {
+    if (busy || room?.top_discard === null || room?.top_discard === undefined) return;
+    const discardRect = discardPileRef.current?.getBoundingClientRect();
+    if (drawEnabled) {
+      if (discardRect) {
+        const target = getHandTargetPoint();
+        launchFlight(
+          room.top_discard,
+          {
+            x: discardRect.left,
+            y: discardRect.top,
+            width: discardRect.width,
+            height: discardRect.height,
+          },
+          { x: target.x, y: target.y },
+          6,
+        );
+      }
+      void action("pickup");
+    } else if (canStealWin) {
+      void action("win_discard");
+    }
+  }, [action, busy, canStealWin, drawEnabled, getHandTargetPoint, launchFlight, room?.top_discard]);
+
+  const triggerAnimatedDiscard = useCallback(
+    (cardId: number) => {
+      if (!canDiscard) return;
+      const discardRect = discardPileRef.current?.getBoundingClientRect();
+      const cardEl = handAreaRef.current?.querySelector<HTMLElement>(`[data-card-id="${cardId}"]`);
+      if (discardRect && cardEl) {
+        const r = cardEl.getBoundingClientRect();
+        launchFlight(
+          cardId,
+          { x: r.left, y: r.top, width: r.width, height: r.height },
+          { x: discardRect.left, y: discardRect.top },
+          0,
+        );
+      }
+      void action("discard", undefined, cardId);
+    },
+    [action, canDiscard, launchFlight],
+  );
+
+  function startCardDrag(
+    e: ReactPointerEvent<HTMLElement>,
+    source: "hand" | "deck" | "discard",
+    cardId: number | null,
+  ) {
+    if (e.button !== 0 || busy) return;
+    if (source === "deck" && !drawEnabled) return;
+    if (source === "discard" && !drawEnabled && !canStealWin) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    setDragState({
+      source,
+      cardId,
+      startX: e.clientX,
+      startY: e.clientY,
+      x: e.clientX,
+      y: e.clientY,
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+      width: rect.width,
+      height: rect.height,
+      tilt: 0,
+      active: false,
+      overZone: "none",
+    });
+  }
+
+  const dragActiveRef = useRef<DragState | null>(null);
+  dragActiveRef.current = dragState;
+  const isDragging = dragState !== null;
+
+  useEffect(() => {
+    if (!isDragging) return;
+
+    const isInside = (el: HTMLElement | null, x: number, y: number, pad = 16) => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      return x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad;
+    };
+
+    const handleMove = (e: PointerEvent) => {
+      const curr = dragActiveRef.current;
+      if (!curr) return;
+      const dist = Math.hypot(e.clientX - curr.startX, e.clientY - curr.startY);
+      const active = curr.active || dist > 8;
+      if (!active) return;
+
+      const dx = e.clientX - curr.x;
+      const tilt = Math.max(-14, Math.min(14, curr.tilt * 0.65 + dx * 0.45));
+
+      let overZone: "none" | "table" | "hand" = "none";
+      if (curr.source === "hand") {
+        if (
+          canDiscard &&
+          (isInside(discardPileRef.current, e.clientX, e.clientY, 36) ||
+            isInside(tableAreaRef.current, e.clientX, e.clientY, 8))
+        ) {
+          overZone = "table";
+        } else if (isInside(handAreaRef.current, e.clientX, e.clientY, 24)) {
+          overZone = "hand";
+          if (curr.cardId !== null && handAreaRef.current) {
+            const cardEls = Array.from(
+              handAreaRef.current.querySelectorAll<HTMLElement>("[data-card-id]"),
+            );
+            let targetIndex = -1;
+            for (let i = 0; i < cardEls.length; i++) {
+              const rect = cardEls[i]!.getBoundingClientRect();
+              if (e.clientX >= rect.left && e.clientX <= rect.right) {
+                targetIndex = i;
+                break;
+              }
+            }
+            if (targetIndex !== -1) {
+              const draggedId = curr.cardId;
+              setHand((prev) => {
+                const fromIdx = prev.indexOf(draggedId);
+                if (fromIdx === -1 || fromIdx === targetIndex) return prev;
+                const next = [...prev];
+                next.splice(fromIdx, 1);
+                next.splice(targetIndex, 0, draggedId);
+                return next;
+              });
+            }
+          }
+        }
+      } else {
+        const pulledDown = e.clientY - curr.startY > 55;
+        if (isInside(handAreaRef.current, e.clientX, e.clientY, 32) || pulledDown) {
+          overZone = "hand";
+        }
+      }
+
+      setDragState({
+        ...curr,
+        x: e.clientX,
+        y: e.clientY,
+        tilt,
+        active: true,
+        overZone,
+      });
+    };
+
+    const handleUp = (e: PointerEvent) => {
+      const curr = dragActiveRef.current;
+      setDragState(null);
+      if (!curr || !curr.active) return;
+
+      suppressClickRef.current = true;
+      setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 60);
+
+      const releaseX = e.clientX - curr.offsetX;
+      const releaseY = e.clientY - curr.offsetY;
+
+      if (curr.source === "hand" && curr.cardId !== null) {
+        if (curr.overZone === "table" && canDiscard) {
+          const discardRect = discardPileRef.current?.getBoundingClientRect();
+          if (discardRect) {
+            launchFlight(
+              curr.cardId,
+              { x: releaseX, y: releaseY, width: curr.width, height: curr.height },
+              { x: discardRect.left, y: discardRect.top },
+              curr.tilt,
+            );
+          }
+          void action("discard", undefined, curr.cardId);
+        } else {
+          // Snap-back flight to its slot in hand
+          const slotEl = handAreaRef.current?.querySelector<HTMLElement>(
+            `[data-card-id="${curr.cardId}"]`,
+          );
+          if (slotEl) {
+            const slotRect = slotEl.getBoundingClientRect();
+            launchFlight(
+              curr.cardId,
+              { x: releaseX, y: releaseY, width: curr.width, height: curr.height },
+              { x: slotRect.left, y: slotRect.top },
+              curr.tilt,
+            );
+          }
+        }
+      } else if (curr.source === "deck" || curr.source === "discard") {
+        if (curr.overZone === "hand") {
+          const target = getHandTargetPoint(e.clientX);
+          pendingInsertIndexRef.current = target.index;
+          launchFlight(
+            curr.cardId,
+            { x: releaseX, y: releaseY, width: curr.width, height: curr.height },
+            { x: target.x, y: target.y },
+            curr.tilt,
+          );
+          if (curr.source === "deck") {
+            void action("draw");
+          } else if (drawEnabled) {
+            void action("pickup");
+          } else if (canStealWin) {
+            void action("win_discard");
+          }
+        } else {
+          // Cancelled drag: glide smoothly back to deck/discard pile
+          const originEl = curr.source === "deck" ? deckPileRef.current : discardPileRef.current;
+          const originRect = originEl?.getBoundingClientRect();
+          if (originRect) {
+            launchFlight(
+              curr.cardId,
+              { x: releaseX, y: releaseY, width: curr.width, height: curr.height },
+              { x: originRect.left, y: originRect.top },
+              curr.tilt,
+            );
+          }
+        }
+      }
+    };
+
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
+    return () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
+    };
+  }, [isDragging, action, canDiscard, canStealWin, drawEnabled, getHandTargetPoint, launchFlight]);
 
   return (
     <AppShell title="Mesa de Pife">
@@ -310,6 +749,21 @@ function GameRoom() {
           Salão de jogos
         </Button>
         <div className="flex gap-3 items-center">
+          <Button
+            size="icon"
+            variant="ghost"
+            title={soundOn ? "Desativar som de turno" : "Ativar som de turno"}
+            aria-label={soundOn ? "Desativar som de turno" : "Ativar som de turno"}
+            onClick={() => {
+              const next = !soundOn;
+              setSoundOn(next);
+              setSoundEnabled(next);
+              unlockTurnAudio();
+              if (next) playTurnChime(false);
+            }}
+          >
+            {soundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}
+          </Button>
           <span className="text-xs text-muted-foreground flex items-center gap-2">
             {connected ? <Wifi size={13} /> : <WifiOff size={13} />}
             <span>{connected ? "Conectado" : "Reconectando…"}</span>
@@ -583,7 +1037,10 @@ function GameRoom() {
             ) : (
               <>
                 <div className="table-stage">
-                  <div className="table-area">
+                  <div
+                    ref={tableAreaRef}
+                    className={`table-area ${dragState?.active && dragState.source === "hand" && canDiscard ? "table-discard-ready" : ""} ${dragState?.active && dragState.overZone === "table" ? "table-discard-hover" : ""}`}
+                  >
                     {tableSeats.map(({ seat, player: p, position }) => {
                       const waiting = Boolean(p?.waiting_next_match);
                       const eliminated = Boolean(p && !waiting && (p.eliminated || p.points <= 0));
@@ -666,31 +1123,49 @@ function GameRoom() {
                         <>
                           <div className="deck-area">
                             <div className="deck-pile">
-                              <Button
-                                variant="card"
-                                className="card-back"
-                                aria-label="Comprar do monte"
-                                disabled={!drawEnabled || busy}
-                                onClick={() => action("draw")}
-                              >
-                                <span>♠</span>
-                              </Button>
+                              <div ref={deckPileRef} className="pile-slot">
+                                <Button
+                                  variant="card"
+                                  className={`card-back ${drawEnabled ? "card-draggable" : ""} ${dragState?.active && dragState.source === "deck" ? "card-drag-origin" : ""}`}
+                                  aria-label="Comprar do monte"
+                                  disabled={!drawEnabled || busy}
+                                  onPointerDown={(e) => startCardDrag(e, "deck", null)}
+                                  onClick={() => {
+                                    if (suppressClickRef.current) return;
+                                    triggerAnimatedDraw();
+                                  }}
+                                >
+                                  <span>♠</span>
+                                </Button>
+                              </div>
                               <small>MONTE · {room.deck_count} cartas</small>
                             </div>
                             <div className="deck-pile">
-                              {room.top_discard !== null ? (
-                                <PlayingCard
-                                  id={room.top_discard}
-                                  onClick={() => {
-                                    if (busy) return;
-                                    if (drawEnabled) void action("pickup");
-                                    else if (canStealWin) void action("win_discard");
-                                  }}
-                                />
-                              ) : (
-                                <div className="playing-card bg-secondary" />
-                              )}
-                              <small>LIXEIRA</small>
+                              <div
+                                ref={discardPileRef}
+                                className={`pile-slot ${dragState?.active && dragState.source === "hand" && canDiscard ? "discard-drop-hint" : ""} ${dragState?.active && dragState.overZone === "table" ? "discard-drop-active" : ""}`}
+                              >
+                                {room.top_discard !== null ? (
+                                  <PlayingCard
+                                    id={room.top_discard}
+                                    className={`${drawEnabled || canStealWin ? "card-draggable" : ""} ${dragState?.active && dragState.source === "discard" ? "card-drag-origin" : ""}`}
+                                    onPointerDown={(e) =>
+                                      startCardDrag(e, "discard", room.top_discard)
+                                    }
+                                    onClick={() => {
+                                      if (suppressClickRef.current) return;
+                                      triggerAnimatedPickup();
+                                    }}
+                                  />
+                                ) : (
+                                  <div className="playing-card bg-secondary" />
+                                )}
+                              </div>
+                              <small>
+                                {dragState?.active && dragState.overZone === "table"
+                                  ? "SOLTE PARA DESCARTAR"
+                                  : "LIXEIRA"}
+                              </small>
                             </div>
                           </div>
                           <div className="game-pot">
@@ -718,8 +1193,8 @@ function GameRoom() {
                                 ? "A carta da lixeira fecha seu jogo! Clique em Bater com lixeira para furar a fila e vencer."
                                 : myTurn
                                   ? room.phase === "draw"
-                                    ? "Sua vez. Compre uma carta."
-                                    : "Sua vez. Selecione uma carta para descartar ou clique em Bater."
+                                    ? "Sua vez. Arraste do monte ou da lixeira para sua mão."
+                                    : "Sua vez. Arraste uma carta para a mesa para descartar ou clique em Bater."
                                   : `A vez é de ${findName(room.turn_id)}.`}
                       <span className="text-muted-foreground ml-3">
                         <Clock size={12} className="inline mr-1" />
@@ -728,24 +1203,36 @@ function GameRoom() {
                     </div>
                     {!ownEliminated && !ownWaiting && (
                       <>
-                        <div className="hand" aria-label="Suas cartas">
-                          {hand.map((c) => (
-                            <PlayingCard
-                              id={c}
-                              key={c}
-                              selected={selected === c}
-                              onClick={() => setSelected(selected === c ? null : c)}
-                              draggable
-                              onDragStart={() => setDrag(c)}
-                              onDrop={() => move(c)}
-                            />
-                          ))}
+                        <div
+                          ref={handAreaRef}
+                          className={`hand ${dragState?.active && dragState.source !== "hand" ? "hand-drop-hint" : ""} ${dragState?.active && dragState.source !== "hand" && dragState.overZone === "hand" ? "hand-drop-active" : ""}`}
+                          aria-label="Suas cartas"
+                        >
+                          {hand.map((c) => {
+                            const isDragged =
+                              dragState?.active &&
+                              dragState.source === "hand" &&
+                              dragState.cardId === c;
+                            return (
+                              <PlayingCard
+                                id={c}
+                                key={c}
+                                selected={selected === c && !isDragged}
+                                className={`card-draggable ${isDragged ? "card-dragging-slot" : ""} ${justArrivedCard === c ? "card-just-arrived" : ""}`}
+                                onPointerDown={(e) => startCardDrag(e, "hand", c)}
+                                onClick={() => {
+                                  if (suppressClickRef.current) return;
+                                  setSelected(selected === c ? null : c);
+                                }}
+                              />
+                            );
+                          })}
                         </div>
                         <div className="table-controls">
                           <Button
                             variant="outline"
                             disabled={!drawEnabled || busy}
-                            onClick={() => action("draw")}
+                            onClick={triggerAnimatedDraw}
                           >
                             <ArrowDownToLine />
                             Comprar
@@ -753,20 +1240,16 @@ function GameRoom() {
                           <Button
                             variant="outline"
                             disabled={!drawEnabled || busy || room.top_discard === null}
-                            onClick={() => action("pickup")}
+                            onClick={triggerAnimatedPickup}
                           >
                             Pegar lixeira
                           </Button>
                           <Button
                             variant="outline"
-                            disabled={
-                              busy ||
-                              !myTurn ||
-                              room.phase !== "discard" ||
-                              selected === null ||
-                              own?.abandoned
-                            }
-                            onClick={() => action("discard")}
+                            disabled={!canDiscard || selected === null}
+                            onClick={() => {
+                              if (selected !== null) triggerAnimatedDiscard(selected);
+                            }}
                           >
                             <ArrowUpFromLine />
                             Descartar
@@ -806,6 +1289,47 @@ function GameRoom() {
             )}
           </>
         )
+      )}
+
+      {dragState?.active && (
+        <div
+          className="floating-drag-card"
+          style={{
+            width: dragState.width,
+            height: dragState.height,
+            transform: `translate3d(${dragState.x - dragState.offsetX}px, ${dragState.y - dragState.offsetY}px, 0) rotate(${dragState.tilt.toFixed(1)}deg) scale(1.08)`,
+          }}
+        >
+          {dragState.cardId !== null ? (
+            <PlayingCard id={dragState.cardId} className="w-full h-full pointer-events-none" />
+          ) : (
+            <div className="playing-card card-back w-full h-full pointer-events-none">
+              <span>♠</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {flyingCard && (
+        <div
+          key={flyingCard.key}
+          className={`flying-card ${flyingCard.started ? "flying-card-active" : ""}`}
+          style={{
+            width: flyingCard.width,
+            height: flyingCard.height,
+            transform: flyingCard.started
+              ? `translate3d(${flyingCard.toX}px, ${flyingCard.toY}px, 0) rotate(0deg) scale(1)`
+              : `translate3d(${flyingCard.fromX}px, ${flyingCard.fromY}px, 0) rotate(${flyingCard.fromRotate.toFixed(1)}deg) scale(1.06)`,
+          }}
+        >
+          {flyingCard.cardId !== null ? (
+            <PlayingCard id={flyingCard.cardId} className="w-full h-full pointer-events-none" />
+          ) : (
+            <div className="playing-card card-back w-full h-full pointer-events-none">
+              <span>♠</span>
+            </div>
+          )}
+        </div>
       )}
 
       <Dialog open={leave} onOpenChange={setLeave}>

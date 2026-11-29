@@ -1,35 +1,31 @@
+import type { PointerEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { cardInfo } from "@/lib/pife/types";
+
 export function PlayingCard({
   id,
   selected = false,
+  className = "",
   onClick,
-  draggable = false,
-  onDragStart,
-  onDrop,
+  onPointerDown,
 }: {
   id: number;
   selected?: boolean;
+  className?: string;
   onClick?: () => void;
-  draggable?: boolean;
-  onDragStart?: () => void;
-  onDrop?: () => void;
+  onPointerDown?: (e: PointerEvent<HTMLButtonElement>) => void;
 }) {
   const c = cardInfo(id);
   return (
     <Button
       variant="card"
-      className={`${c.red ? "red" : ""} ${selected ? "selected" : ""}`}
+      data-card-id={id}
+      className={`${c.red ? "red" : ""} ${selected ? "selected" : ""} ${className}`.trim()}
       aria-label={`${c.label} de ${["paus", "ouros", "copas", "espadas"][c.suit]}`}
       aria-pressed={selected}
       onClick={onClick}
-      draggable={draggable}
-      onDragStart={onDragStart}
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => {
-        e.preventDefault();
-        onDrop?.();
-      }}
+      onPointerDown={onPointerDown}
+      draggable={false}
     >
       <span className="card-corner">
         {c.label}
