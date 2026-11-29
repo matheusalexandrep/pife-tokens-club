@@ -1,7 +1,8 @@
-const CACHE_NAME = "pife-club-v1";
+const CACHE_NAME = "pife-club-v2";
 const PRECACHE_URLS = [
   "/manifest.webmanifest",
   "/favicon.svg",
+  "/pife-table.jpg",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/offline.html",
@@ -50,6 +51,7 @@ self.addEventListener("fetch", (event) => {
   if (
     url.pathname.startsWith("/assets/") ||
     url.pathname.startsWith("/icons/") ||
+    url.pathname === "/pife-table.jpg" ||
     url.pathname === "/favicon.svg" ||
     url.pathname === "/favicon.ico" ||
     url.pathname === "/manifest.webmanifest"

@@ -35,7 +35,6 @@ import {
   lobbyMatchTokens,
   tokenFormat,
 } from "@/lib/pife/types";
-import tableAsset from "@/assets/pife-table.asset.json";
 import { toast } from "sonner";
 
 const lobbiesQuery = queryOptions({
@@ -213,7 +212,7 @@ function Index() {
       <section className="hero-band">
         <img
           className="hero-image"
-          src={tableAsset.url}
+          src="/pife-table.jpg"
           alt="Cartas de Pife e fichas sobre uma mesa verde"
         />
         <div className="hero-copy">
