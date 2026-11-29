@@ -226,4 +226,59 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     ])) as Array<{ id: string }>;
     expect(rows).toHaveLength(0);
   });
+
+  it("auto-discards the excess card on 9-card win even if player selected a winning card or none", async () => {
+    const id = await fullRoom(2, 5, 5);
+    const host = players[0];
+    if (!host) throw new Error("Missing player");
+
+    // Exact hand from bug report: A-2-3♣ (0,1,2), J-Q-K♥ (36,37,38), 8-9-10♣ (7,8,9) + extra card 20
+    await sql.query(
+      "UPDATE public.game_states SET turn_id = $1::uuid, phase = 'discard' WHERE lobby_id = $2::uuid",
+      [host.id, id],
+    );
+    await sql.query(
+      "UPDATE public.lobby_members SET hand = ARRAY[0,1,2,36,37,38,7,8,9,20] WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
+      [id, host.id],
+    );
+
+    // Player had 8♣ (id 7) selected instead of extra card 20 -> should still win!
+    await action(host, "win", id, { card: 7 });
+    const finished = await state(host, id);
+    expect(finished.lobby.status).toBe("finished");
+    expect(finished.winner_id).toBe(host.id);
+    expect(finished.top_discard).toBe(20);
+  });
+
+  it("allows cutting in line out of turn with win_discard ONLY when top discard completes the winning hand", async () => {
+    const id = await fullRoom(3, 5, 5);
+    const p1 = players[0];
+    const p2 = players[1];
+    const p3 = players[2];
+    if (!p1 || !p2 || !p3) throw new Error("Missing players");
+
+    // p1 discards 8♣ (7), so it is now p2's turn (phase='draw'), NOT p3's turn.
+    // p3 needs 8♣ (7) as the last card to complete A-2-3♣, J-Q-K♥, 8-9-10♣ (holding junk card 20).
+    await sql.query(
+      "UPDATE public.game_states SET turn_id = $1::uuid, phase = 'draw', discard = ARRAY[7], last_discard_by = $2::uuid WHERE lobby_id = $3::uuid",
+      [p2.id, p1.id, id],
+    );
+    await sql.query(
+      "UPDATE public.lobby_members SET hand = ARRAY[0,1,2,36,37,38,8,9,20] WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
+      [id, p3.id],
+    );
+    // p2 does NOT have a winning hand with 7 -> win_discard must fail
+    await sql.query(
+      "UPDATE public.lobby_members SET hand = ARRAY[0,4,10,14,20,25,30,35,40] WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
+      [id, p2.id],
+    );
+    await expect(action(p2, "win_discard", id)).rejects.toThrow("não fecha um jogo válido");
+
+    // p3 cuts ahead of p2's turn and wins using 8♣ (7) from the discard pile!
+    await action(p3, "win_discard", id);
+    const finished = await state(p3, id);
+    expect(finished.lobby.status).toBe("finished");
+    expect(finished.winner_id).toBe(p3.id);
+    expect(finished.top_discard).toBe(20);
+  });
 });

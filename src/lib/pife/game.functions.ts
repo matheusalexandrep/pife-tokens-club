@@ -61,6 +61,7 @@ const actionSchema = z.object({
     "pickup",
     "discard",
     "win",
+    "win_discard",
     "next_round",
     "new_match",
     "leave",

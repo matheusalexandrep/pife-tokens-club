@@ -49,10 +49,14 @@ CREATE TABLE IF NOT EXISTS public.game_states (
   phase text NOT NULL DEFAULT 'draw' CHECK (phase IN ('draw', 'discard', 'round_end')),
   round_number integer NOT NULL DEFAULT 1,
   round_winner_id uuid,
+  last_discard_by uuid,
   winner_id uuid,
   updated_at timestamptz NOT NULL DEFAULT now(),
   revealed jsonb NOT NULL DEFAULT '[]'
 );
+
+ALTER TABLE public.game_states
+  ADD COLUMN IF NOT EXISTS last_discard_by uuid;
 
 CREATE INDEX IF NOT EXISTS lobby_members_user_idx ON public.lobby_members(user_id, lobby_id);
 CREATE INDEX IF NOT EXISTS lobbies_host_idx ON public.lobbies(host_id);
@@ -203,6 +207,7 @@ BEGIN
     phase = 'draw',
     round_number = p_round_number,
     round_winner_id = NULL,
+    last_discard_by = NULL,
     revealed = '[]'::jsonb,
     updated_at = now()
   WHERE lobby_id = p_room;
@@ -225,7 +230,10 @@ DECLARE
   p public.lobby_members;
   d integer[];
   h integer[];
+  candidate_hand integer[];
   card integer;
+  candidate_card integer;
+  discard_card integer;
   cnt integer;
   new_count integer;
   next_uid uuid;
@@ -434,6 +442,7 @@ BEGIN
         phase = 'draw',
         round_number = 1,
         round_winner_id = NULL,
+        last_discard_by = NULL,
         winner_id = NULL,
         revealed = '[]'::jsonb,
         updated_at = now()
@@ -544,7 +553,7 @@ BEGIN
       SET hand = array_remove(hand, card)
       WHERE lobby_id = v_room AND user_id = g.turn_id;
       UPDATE public.game_states
-      SET discard = array_append(discard, card)
+      SET discard = array_append(discard, card), last_discard_by = g.turn_id
       WHERE lobby_id = v_room;
     END IF;
     SELECT user_id INTO next_uid
@@ -566,6 +575,109 @@ BEGIN
   IF p.eliminated THEN
     RAISE EXCEPTION 'Você foi eliminado desta partida.';
   END IF;
+
+  IF v_action = 'win_discard' THEN
+    IF g.phase <> 'draw' THEN
+      RAISE EXCEPTION 'Só é possível bater com a lixeira antes do jogador da vez comprar.';
+    END IF;
+    IF cardinality(g.discard) = 0 THEN
+      RAISE EXCEPTION 'A lixeira está vazia.';
+    END IF;
+    IF g.last_discard_by = p_player_id THEN
+      RAISE EXCEPTION 'Você não pode bater com a carta que acabou de descartar.';
+    END IF;
+    IF cardinality(p.hand) <> 9 THEN
+      RAISE EXCEPTION 'Quantidade incorreta de cartas na mão.';
+    END IF;
+
+    card := (p_payload->>'card')::int;
+    candidate_card := g.discard[cardinality(g.discard)];
+    discard_card := NULL;
+    groups := NULL;
+
+    IF l.win_cards = 10 THEN
+      candidate_hand := array_append(p.hand, candidate_card);
+      groups := public.winning_groups(candidate_hand, false);
+      IF groups IS NULL THEN
+        RAISE EXCEPTION 'A carta da lixeira não fecha um jogo válido na sua mão.';
+      END IF;
+      h := candidate_hand;
+    ELSE
+      IF card IS NOT NULL AND card = ANY(p.hand) THEN
+        candidate_hand := array_append(array_remove(p.hand, card), candidate_card);
+        groups := public.winning_groups(candidate_hand, false);
+        IF groups IS NOT NULL THEN
+          discard_card := card;
+          h := candidate_hand;
+        END IF;
+      END IF;
+
+      IF groups IS NULL THEN
+        FOREACH card IN ARRAY p.hand LOOP
+          candidate_hand := array_append(array_remove(p.hand, card), candidate_card);
+          groups := public.winning_groups(candidate_hand, false);
+          IF groups IS NOT NULL THEN
+            discard_card := card;
+            h := candidate_hand;
+            EXIT;
+          END IF;
+        END LOOP;
+      END IF;
+
+      IF groups IS NULL THEN
+        RAISE EXCEPTION 'A carta da lixeira não fecha um jogo válido na sua mão.';
+      END IF;
+    END IF;
+
+    d := g.discard[1:cardinality(g.discard) - 1];
+    IF discard_card IS NOT NULL THEN
+      d := array_append(d, discard_card);
+    END IF;
+
+    UPDATE public.lobby_members
+    SET hand = h
+    WHERE lobby_id = v_room AND user_id = p_player_id;
+
+    UPDATE public.lobby_members
+    SET
+      points = GREATEST(0, points - l.loss_penalty),
+      eliminated = (points - l.loss_penalty <= 0)
+    WHERE lobby_id = v_room
+      AND user_id <> p_player_id
+      AND NOT abandoned
+      AND NOT eliminated
+      AND NOT waiting_next_match;
+
+    SELECT count(*) INTO cnt
+    FROM public.lobby_members
+    WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated AND NOT waiting_next_match;
+
+    IF cnt <= 1 THEN
+      UPDATE public.lobbies SET status = 'finished', revision = revision + 1 WHERE id = v_room;
+      UPDATE public.game_states
+      SET
+        discard = d,
+        last_discard_by = CASE WHEN discard_card IS NOT NULL THEN p_player_id ELSE NULL END,
+        winner_id = p_player_id,
+        round_winner_id = p_player_id,
+        revealed = coalesce(groups, '[]'::jsonb),
+        updated_at = now()
+      WHERE lobby_id = v_room;
+    ELSE
+      UPDATE public.game_states
+      SET
+        discard = d,
+        last_discard_by = CASE WHEN discard_card IS NOT NULL THEN p_player_id ELSE NULL END,
+        round_winner_id = p_player_id,
+        phase = 'round_end',
+        revealed = coalesce(groups, '[]'::jsonb),
+        updated_at = now()
+      WHERE lobby_id = v_room;
+      UPDATE public.lobbies SET revision = revision + 1 WHERE id = v_room;
+    END IF;
+    RETURN v_room;
+  END IF;
+
   IF g.turn_id <> p_player_id THEN
     RAISE EXCEPTION 'Aguarde a sua vez.';
   END IF;
@@ -580,7 +692,7 @@ BEGIN
       END IF;
       card := g.discard[cardinality(g.discard)];
       UPDATE public.game_states
-      SET discard = discard[1:cardinality(discard) - 1]
+      SET discard = discard[1:cardinality(discard) - 1], last_discard_by = NULL
       WHERE lobby_id = v_room;
     ELSE
       IF cardinality(g.deck) = 0 THEN
@@ -605,67 +717,109 @@ BEGIN
     UPDATE public.game_states
     SET phase = 'discard', updated_at = now()
     WHERE lobby_id = v_room;
-  ELSIF v_action IN ('discard', 'win') THEN
+  ELSIF v_action = 'win' THEN
+    card := (p_payload->>'card')::int;
+    h := p.hand;
+    discard_card := NULL;
+    groups := NULL;
+
+    IF l.win_cards = 9 THEN
+      IF g.phase = 'draw' AND cardinality(h) = 9 THEN
+        groups := public.winning_groups(h, false);
+        IF groups IS NULL THEN
+          RAISE EXCEPTION 'Suas cartas ainda não formam jogos válidos.';
+        END IF;
+      ELSIF g.phase = 'discard' AND cardinality(h) = 10 THEN
+        IF card IS NOT NULL AND card = ANY(h) THEN
+          candidate_hand := array_remove(h, card);
+          groups := public.winning_groups(candidate_hand, false);
+          IF groups IS NOT NULL THEN
+            discard_card := card;
+            h := candidate_hand;
+          END IF;
+        END IF;
+
+        IF groups IS NULL THEN
+          FOREACH candidate_card IN ARRAY h LOOP
+            candidate_hand := array_remove(h, candidate_card);
+            groups := public.winning_groups(candidate_hand, false);
+            IF groups IS NOT NULL THEN
+              discard_card := candidate_card;
+              h := candidate_hand;
+              EXIT;
+            END IF;
+          END LOOP;
+        END IF;
+
+        IF groups IS NULL THEN
+          RAISE EXCEPTION 'Suas cartas ainda não formam jogos válidos.';
+        END IF;
+      ELSE
+        RAISE EXCEPTION 'Compre uma carta primeiro.';
+      END IF;
+    ELSE
+      IF g.phase <> 'discard' THEN
+        RAISE EXCEPTION 'Compre uma carta primeiro.';
+      END IF;
+      IF cardinality(h) <> 10 THEN
+        RAISE EXCEPTION 'Quantidade incorreta de cartas.';
+      END IF;
+      groups := public.winning_groups(h, false);
+      IF groups IS NULL THEN
+        RAISE EXCEPTION 'Suas cartas ainda não formam jogos válidos.';
+      END IF;
+    END IF;
+
+    UPDATE public.lobby_members
+    SET hand = h
+    WHERE lobby_id = v_room AND user_id = p_player_id;
+
+    UPDATE public.lobby_members
+    SET
+      points = GREATEST(0, points - l.loss_penalty),
+      eliminated = (points - l.loss_penalty <= 0)
+    WHERE lobby_id = v_room
+      AND user_id <> p_player_id
+      AND NOT abandoned
+      AND NOT eliminated
+      AND NOT waiting_next_match;
+
+    SELECT count(*) INTO cnt
+    FROM public.lobby_members
+    WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated AND NOT waiting_next_match;
+
+    IF cnt <= 1 THEN
+      UPDATE public.lobbies SET status = 'finished', revision = revision + 1 WHERE id = v_room;
+      UPDATE public.game_states
+      SET
+        discard = CASE WHEN discard_card IS NOT NULL THEN array_append(discard, discard_card) ELSE discard END,
+        winner_id = p_player_id,
+        round_winner_id = p_player_id,
+        revealed = coalesce(groups, '[]'::jsonb),
+        updated_at = now()
+      WHERE lobby_id = v_room;
+    ELSE
+      UPDATE public.game_states
+      SET
+        discard = CASE WHEN discard_card IS NOT NULL THEN array_append(discard, discard_card) ELSE discard END,
+        round_winner_id = p_player_id,
+        phase = 'round_end',
+        revealed = coalesce(groups, '[]'::jsonb),
+        updated_at = now()
+      WHERE lobby_id = v_room;
+      UPDATE public.lobbies SET revision = revision + 1 WHERE id = v_room;
+    END IF;
+    RETURN v_room;
+  ELSIF v_action = 'discard' THEN
     IF g.phase <> 'discard' THEN
       RAISE EXCEPTION 'Compre uma carta primeiro.';
     END IF;
     card := (p_payload->>'card')::int;
     h := p.hand;
-    IF v_action = 'discard' OR l.win_cards = 9 THEN
-      IF card IS NULL OR NOT card = ANY(h) THEN
-        RAISE EXCEPTION 'Selecione uma carta da sua mão.';
-      END IF;
-      h := array_remove(h, card);
+    IF card IS NULL OR NOT card = ANY(h) THEN
+      RAISE EXCEPTION 'Selecione uma carta da sua mão.';
     END IF;
-
-    IF v_action = 'win' THEN
-      IF cardinality(h) <> l.win_cards THEN
-        RAISE EXCEPTION 'Quantidade incorreta de cartas.';
-      END IF;
-      groups := public.winning_groups(h, l.win_cards = 9);
-      IF groups IS NULL THEN
-        RAISE EXCEPTION 'Suas cartas ainda não formam jogos válidos.';
-      END IF;
-
-      UPDATE public.lobby_members
-      SET hand = h
-      WHERE lobby_id = v_room AND user_id = p_player_id;
-
-      UPDATE public.lobby_members
-      SET
-        points = GREATEST(0, points - l.loss_penalty),
-        eliminated = (points - l.loss_penalty <= 0)
-      WHERE lobby_id = v_room
-        AND user_id <> p_player_id
-        AND NOT abandoned
-        AND NOT eliminated
-        AND NOT waiting_next_match;
-
-      SELECT count(*) INTO cnt
-      FROM public.lobby_members
-      WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated AND NOT waiting_next_match;
-
-      IF cnt <= 1 THEN
-        UPDATE public.lobbies SET status = 'finished', revision = revision + 1 WHERE id = v_room;
-        UPDATE public.game_states
-        SET
-          winner_id = p_player_id,
-          round_winner_id = p_player_id,
-          revealed = coalesce(groups, '[]'::jsonb),
-          updated_at = now()
-        WHERE lobby_id = v_room;
-      ELSE
-        UPDATE public.game_states
-        SET
-          round_winner_id = p_player_id,
-          phase = 'round_end',
-          revealed = coalesce(groups, '[]'::jsonb),
-          updated_at = now()
-        WHERE lobby_id = v_room;
-        UPDATE public.lobbies SET revision = revision + 1 WHERE id = v_room;
-      END IF;
-      RETURN v_room;
-    END IF;
+    h := array_remove(h, card);
 
     UPDATE public.lobby_members
     SET hand = h
@@ -684,6 +838,7 @@ BEGIN
     UPDATE public.game_states
     SET
       discard = array_append(discard, card),
+      last_discard_by = p_player_id,
       phase = 'draw',
       turn_id = next_uid,
       updated_at = now()
@@ -733,6 +888,7 @@ BEGIN
     'phase', g.phase,
     'round_number', g.round_number,
     'round_winner_id', g.round_winner_id,
+    'last_discard_by', g.last_discard_by,
     'winner_id', g.winner_id,
     'revealed', g.revealed,
     'updated_at', g.updated_at,

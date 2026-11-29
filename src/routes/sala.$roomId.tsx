@@ -33,6 +33,8 @@ import {
 } from "@/components/ui/dialog";
 import { gameAction, roomState } from "@/lib/pife/game.functions";
 import {
+  canWinHand,
+  canWinWithDiscard,
   lobbyEmptyRemainingSeconds,
   lobbyLossPenalty,
   lobbyMatchTokens,
@@ -188,6 +190,7 @@ function GameRoom() {
       | "pickup"
       | "discard"
       | "win"
+      | "win_discard"
       | "next_round"
       | "new_match"
       | "leave"
@@ -200,7 +203,7 @@ function GameRoom() {
     setBusy(true);
     try {
       const payload: Record<string, string | number | boolean> = {};
-      if (selected !== null && (name === "discard" || name === "win")) {
+      if (selected !== null && (name === "discard" || name === "win" || name === "win_discard")) {
         payload["card"] = selected;
       }
       if (name === "join" && activeName) {
@@ -255,6 +258,43 @@ function GameRoom() {
     !own?.abandoned &&
     !ownEliminated &&
     !ownWaiting;
+
+  const readyToWin = Boolean(
+    myTurn &&
+    room &&
+    room.lobby.status === "playing" &&
+    !own?.abandoned &&
+    !ownEliminated &&
+    !ownWaiting &&
+    canWinHand(hand, room.lobby.win_cards) &&
+    (room.phase === "discard" || (room.phase === "draw" && room.lobby.win_cards === 9)),
+  );
+
+  const canStealWin = Boolean(
+    !busy &&
+    room &&
+    room.lobby.status === "playing" &&
+    room.phase === "draw" &&
+    room.top_discard !== null &&
+    room.last_discard_by !== player?.id &&
+    !own?.abandoned &&
+    !ownEliminated &&
+    !ownWaiting &&
+    canWinWithDiscard(hand, room.top_discard, room.lobby.win_cards),
+  );
+
+  const canPressWin = Boolean(
+    !busy &&
+    room &&
+    room.lobby.status === "playing" &&
+    !own?.abandoned &&
+    !ownEliminated &&
+    !ownWaiting &&
+    ((myTurn &&
+      (room.phase === "discard" ||
+        (room.phase === "draw" && room.lobby.win_cards === 9 && readyToWin))) ||
+      canStealWin),
+  );
 
   const isRoundEnd = room?.lobby.status === "playing" && room.phase === "round_end";
 
@@ -638,7 +678,9 @@ function GameRoom() {
                             <PlayingCard
                               id={room.top_discard}
                               onClick={() => {
-                                if (drawEnabled && !busy) void action("pickup");
+                                if (busy) return;
+                                if (drawEnabled) void action("pickup");
+                                else if (canStealWin) void action("win_discard");
                               }}
                             />
                           ) : (
@@ -664,11 +706,15 @@ function GameRoom() {
                           ? "Partida em andamento · Você está na fila e entrará na mesa assim que esta partida terminar."
                           : ownEliminated
                             ? "Você ficou sem tokens e foi eliminado desta partida."
-                            : myTurn
-                              ? room.phase === "draw"
-                                ? "Sua vez. Compre uma carta."
-                                : "Sua vez. Selecione uma carta para descartar ou bater."
-                              : `A vez é de ${findName(room.turn_id)}.`}
+                            : readyToWin
+                              ? "Jogo válido completo! Clique em Bater para vencer a rodada."
+                              : canStealWin
+                                ? "A carta da lixeira fecha seu jogo! Clique em Bater com lixeira para furar a fila e vencer."
+                                : myTurn
+                                  ? room.phase === "draw"
+                                    ? "Sua vez. Compre uma carta."
+                                    : "Sua vez. Selecione uma carta para descartar ou clique em Bater."
+                                  : `A vez é de ${findName(room.turn_id)}.`}
                       <span className="text-muted-foreground ml-3">
                         <Clock size={12} className="inline mr-1" />
                         {seconds}s
@@ -730,17 +776,13 @@ function GameRoom() {
                             Organizar
                           </Button>
                           <Button
-                            disabled={
-                              busy ||
-                              !myTurn ||
-                              room.phase !== "discard" ||
-                              own?.abandoned ||
-                              (room.lobby.win_cards === 9 && selected === null)
+                            disabled={!canPressWin}
+                            onClick={() =>
+                              action(canStealWin && !readyToWin ? "win_discard" : "win")
                             }
-                            onClick={() => action("win")}
                           >
                             <Trophy />
-                            Bater
+                            {canStealWin && !readyToWin ? "Bater com lixeira" : "Bater"}
                           </Button>
                         </div>
                       </>

@@ -64,12 +64,19 @@ function Rules() {
         <section>
           <h2 className="text-foreground text-lg mb-3">04 · Hora de bater</h2>
           <p>
-            <strong>Com 9 cartas:</strong> depois de comprar, complete três jogos de três cartas e
-            descarte a carta excedente ao bater.
+            <strong>Com 9 cartas:</strong> forme jogos válidos usando 9 cartas (por exemplo, três
+            jogos de 3 ou um de 4 e outro de 5) e clique em <strong>Bater</strong>. Se estiver com
+            10 cartas, a carta excedente é descartada automaticamente ao bater.
           </p>
           <p>
             <strong>Com 10 cartas:</strong> depois de comprar, complete jogos válidos usando as dez
             cartas. Não é necessário descartar.
+          </p>
+          <p>
+            <strong>Bater na lixeira (furar a fila):</strong> se a carta no topo da lixeira for a
+            última carta que falta para fechar o seu jogo, você pode clicar em{" "}
+            <strong>Bater com lixeira</strong> mesmo fora da sua vez (antes do jogador da vez
+            comprar) — válido exclusivamente para bater.
           </p>
         </section>
         <section>

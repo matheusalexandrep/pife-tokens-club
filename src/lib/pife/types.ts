@@ -65,6 +65,7 @@ export type Room = {
   phase: string;
   round_number?: number;
   round_winner_id?: string | null;
+  last_discard_by?: string | null;
   winner_id: string | null;
   revealed: number[][];
   updated_at: string;
@@ -137,4 +138,73 @@ export function orderCards(cards: number[]) {
       y = cardInfo(b);
     return x.suit - y.suit || x.value - y.value || a - b;
   });
+}
+
+export function isValidMeld(cards: number[]): boolean {
+  if (cards.length < 3) return false;
+  const info = cards.map(cardInfo);
+  const ranks = new Set(info.map((c) => c.value));
+  const suits = new Set(info.map((c) => c.suit));
+  if (ranks.size === 1 && suits.size === cards.length) return true;
+  if (suits.size === 1 && ranks.size === cards.length) {
+    const sorted = [...ranks].sort((a, b) => a - b);
+    const min = sorted[0];
+    const max = sorted[sorted.length - 1];
+    if (min !== undefined && max !== undefined && max - min + 1 === cards.length) return true;
+  }
+  return false;
+}
+
+export function findWinningGroups(cards: number[]): number[][] | null {
+  const n = cards.length;
+  if (n === 0) return [];
+  if (n < 3 || n > 10) return null;
+  const limit = 1 << n;
+  for (let mask = 1; mask < limit; mask++) {
+    if ((mask & 1) === 0) continue;
+    const chosen: number[] = [];
+    const remaining: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const card = cards[i];
+      if (card === undefined) continue;
+      if ((mask & (1 << i)) !== 0) chosen.push(card);
+      else remaining.push(card);
+    }
+    if (isValidMeld(chosen)) {
+      const rest = findWinningGroups(remaining);
+      if (rest !== null) return [chosen, ...rest];
+    }
+  }
+  return null;
+}
+
+export function canWinHand(cards: number[], winCards: number): boolean {
+  if (winCards === 9) {
+    if (cards.length === 9) return findWinningGroups(cards) !== null;
+    if (cards.length === 10) {
+      return cards.some((_, i) => findWinningGroups(cards.filter((__, j) => j !== i)) !== null);
+    }
+    return false;
+  }
+  if (winCards === 10 && cards.length === 10) {
+    return findWinningGroups(cards) !== null;
+  }
+  return false;
+}
+
+export function canWinWithDiscard(
+  hand: number[],
+  topDiscard: number | null,
+  winCards: number,
+): boolean {
+  if (topDiscard === null || hand.length !== 9) return false;
+  if (winCards === 10) {
+    return findWinningGroups([...hand, topDiscard]) !== null;
+  }
+  if (winCards === 9) {
+    return hand.some(
+      (_, i) => findWinningGroups([...hand.filter((__, j) => j !== i), topDiscard]) !== null,
+    );
+  }
+  return false;
 }

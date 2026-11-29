@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
+  canWinHand,
+  canWinWithDiscard,
   cardInfo,
   EMPTY_LOBBY_TTL_SECONDS,
   isLobbyVisible,
@@ -124,5 +126,29 @@ describe("Lobby capacity limits", () => {
     expect(MAX_LOBBY_CAPACITY).toBe(6);
     expect(LOBBY_CAPACITIES).toEqual([2, 3, 4, 5, 6]);
     expect(104 - MAX_LOBBY_CAPACITY * 9 - 1).toBe(49);
+  });
+});
+
+describe("Winning hand detection", () => {
+  it("recognizes A-2-3♣, J-Q-K♥, 8-9-10♣ with 9 cards or with an extra 10th card", () => {
+    const nineCards = [0, 1, 2, 36, 37, 38, 7, 8, 9];
+    expect(canWinHand(nineCards, 9)).toBe(true);
+    expect(canWinHand([...nineCards, 20], 9)).toBe(true);
+  });
+
+  it("recognizes a 4+5 meld partition for 9-card wins", () => {
+    // A-2-3-4♣ (0,1,2,3) + 5-6-7-8-9♥ (30,31,32,33,34)
+    expect(canWinHand([0, 1, 2, 3, 30, 31, 32, 33, 34], 9)).toBe(true);
+  });
+
+  it("allows stealing the top discard only when it completes the winning melds", () => {
+    // Missing 8♣ (7) to complete 8-9-10♣; holds junk card 20
+    const handMissing8 = [0, 1, 2, 36, 37, 38, 8, 9, 20];
+    expect(canWinWithDiscard(handMissing8, 7, 9)).toBe(true);
+    // Irrelevant discard card (21) does NOT complete the hand
+    expect(canWinWithDiscard(handMissing8, 21, 9)).toBe(false);
+    // Already-winning 9 cards cannot steal an irrelevant discard (topDiscard must be used!)
+    const alreadyWinning = [0, 1, 2, 36, 37, 38, 7, 8, 9];
+    expect(canWinWithDiscard(alreadyWinning, 21, 9)).toBe(false);
   });
 });
