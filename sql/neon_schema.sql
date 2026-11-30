@@ -762,6 +762,7 @@ DECLARE
   discard_card integer;
   cnt integer;
   new_count integer;
+  gained_tokens integer;
   next_uid uuid;
   next_host uuid;
   groups jsonb;
@@ -1188,9 +1189,13 @@ BEGIN
       d := array_append(d, discard_card);
     END IF;
 
-    UPDATE public.lobby_members
-    SET hand = h, hand_motion = NULL
-    WHERE lobby_id = v_room AND user_id = p_player_id;
+    SELECT coalesce(sum(LEAST(points, l.loss_penalty)), 0)::int INTO gained_tokens
+    FROM public.lobby_members
+    WHERE lobby_id = v_room
+      AND user_id <> p_player_id
+      AND NOT abandoned
+      AND NOT eliminated
+      AND NOT waiting_next_match;
 
     UPDATE public.lobby_members
     SET
@@ -1202,6 +1207,13 @@ BEGIN
       AND NOT eliminated
       AND NOT waiting_next_match;
 
+    UPDATE public.lobby_members
+    SET
+      hand = h,
+      hand_motion = NULL,
+      points = points + gained_tokens
+    WHERE lobby_id = v_room AND user_id = p_player_id;
+
     SELECT count(*) INTO cnt
     FROM public.lobby_members
     WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated AND NOT waiting_next_match;
@@ -1212,6 +1224,8 @@ BEGIN
       SET
         discard = d,
         last_discard_by = CASE WHEN discard_card IS NOT NULL THEN p_player_id ELSE NULL END,
+        first_turn_extra_draw = false,
+        last_drawn_card = NULL,
         winner_id = p_player_id,
         round_winner_id = p_player_id,
         revealed = coalesce(groups, '[]'::jsonb),
@@ -1222,6 +1236,8 @@ BEGIN
       SET
         discard = d,
         last_discard_by = CASE WHEN discard_card IS NOT NULL THEN p_player_id ELSE NULL END,
+        first_turn_extra_draw = false,
+        last_drawn_card = NULL,
         round_winner_id = p_player_id,
         phase = 'round_end',
         revealed = coalesce(groups, '[]'::jsonb),
@@ -1334,9 +1350,13 @@ BEGIN
       END IF;
     END IF;
 
-    UPDATE public.lobby_members
-    SET hand = h, hand_motion = NULL
-    WHERE lobby_id = v_room AND user_id = p_player_id;
+    SELECT coalesce(sum(LEAST(points, l.loss_penalty)), 0)::int INTO gained_tokens
+    FROM public.lobby_members
+    WHERE lobby_id = v_room
+      AND user_id <> p_player_id
+      AND NOT abandoned
+      AND NOT eliminated
+      AND NOT waiting_next_match;
 
     UPDATE public.lobby_members
     SET
@@ -1348,6 +1368,13 @@ BEGIN
       AND NOT eliminated
       AND NOT waiting_next_match;
 
+    UPDATE public.lobby_members
+    SET
+      hand = h,
+      hand_motion = NULL,
+      points = points + gained_tokens
+    WHERE lobby_id = v_room AND user_id = p_player_id;
+
     SELECT count(*) INTO cnt
     FROM public.lobby_members
     WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated AND NOT waiting_next_match;
@@ -1357,6 +1384,8 @@ BEGIN
       UPDATE public.game_states
       SET
         discard = CASE WHEN discard_card IS NOT NULL THEN array_append(discard, discard_card) ELSE discard END,
+        first_turn_extra_draw = false,
+        last_drawn_card = NULL,
         winner_id = p_player_id,
         round_winner_id = p_player_id,
         revealed = coalesce(groups, '[]'::jsonb),
@@ -1366,6 +1395,8 @@ BEGIN
       UPDATE public.game_states
       SET
         discard = CASE WHEN discard_card IS NOT NULL THEN array_append(discard, discard_card) ELSE discard END,
+        first_turn_extra_draw = false,
+        last_drawn_card = NULL,
         round_winner_id = p_player_id,
         phase = 'round_end',
         revealed = coalesce(groups, '[]'::jsonb),

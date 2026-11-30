@@ -1340,10 +1340,20 @@
   font-size: 12.5px;
   letter-spacing: -0.1em;
 }
+.suit-glyph {
+  width: 1em;
+  height: 1em;
+  display: block;
+  flex-shrink: 0;
+  shape-rendering: geometricPrecision;
+}
 .card-corner-suit {
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12.5px;
   line-height: 1;
-  margin-top: 1px;
+  margin-top: 1.5px;
 }
 .card-corner.bottom {
   left: auto;
@@ -1353,6 +1363,9 @@
   transform: rotate(180deg);
 }
 .card-symbol {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 32px;
   line-height: 1;
   z-index: 1;
@@ -1394,8 +1407,11 @@
 }
 .card-pip {
   position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   transform: translate(-50%, -50%);
-  font-size: 13px;
+  font-size: 13.5px;
   line-height: 1;
 }
 .card-pip-field.rank-9 .card-pip,
@@ -2410,10 +2426,10 @@
     font-size: 8.8px;
   }
   .content:has(.table-area) .hand .card-corner-suit {
-    font-size: 8.5px;
+    font-size: 10px;
   }
   .content:has(.table-area) .hand.is-ten-cards .card-corner-suit {
-    font-size: 8px;
+    font-size: 9.2px;
   }
   .content:has(.table-area) .hand .card-pip-field {
     inset: 12px 11px;

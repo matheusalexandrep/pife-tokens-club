@@ -79,7 +79,48 @@ const PIP_LAYOUTS: Record<number, readonly PipCoord[]> = {
   ],
 };
 
-function CourtEmblem({ rank, red, symbol }: { rank: number; red: boolean; symbol: string }) {
+function SuitGlyph({ suit, className = "" }: { suit: number; className?: string }) {
+  // 0 = Paus (♣), 1 = Ouros (♦), 2 = Copas (♥), 3 = Espadas (♠)
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={`suit-glyph suit-${suit} ${className}`.trim()}
+      aria-hidden="true"
+      focusable="false"
+    >
+      {suit === 0 ? (
+        /* Paus (♣): 3 distinct separated circular clover lobes + crisp flared stem */
+        <g fill="currentColor">
+          <circle cx="12" cy="5.8" r="4.05" />
+          <circle cx="5.5" cy="13.2" r="4.05" />
+          <circle cx="18.5" cy="13.2" r="4.05" />
+          <circle cx="12" cy="11.6" r="2.2" />
+          <path d="M10.8 13.6 L8.1 22.2 H15.9 L13.2 13.6 Z" />
+        </g>
+      ) : suit === 1 ? (
+        /* Ouros (♦): crisp curved diamond */
+        <path
+          fill="currentColor"
+          d="M12 1.6 Q15.6 8.2 21.4 12 Q15.6 15.8 12 22.4 Q8.4 15.8 2.6 12 Q8.4 8.2 12 1.6 Z"
+        />
+      ) : suit === 2 ? (
+        /* Copas (♥): classic heart with deep top cleft */
+        <path
+          fill="currentColor"
+          d="M12 22 C12 22 2.4 15.4 2.4 8.7 C2.4 5.0 5.3 2.4 8.5 2.4 C10.4 2.4 11.5 3.5 12 4.8 C12.5 3.5 13.6 2.4 15.5 2.4 C18.7 2.4 21.6 5.0 21.6 8.7 C21.6 15.4 12 22 12 22 Z"
+        />
+      ) : (
+        /* Espadas (♠): sharp, unmistakable pointed spearhead + crisp pedestal */
+        <path
+          fill="currentColor"
+          d="M12 1.0 C10.1 4.4 2.8 9.6 2.8 14.5 C2.8 17.6 5.5 19.3 8.4 18.6 C9.8 18.2 10.7 17.2 11.2 16.0 L8.4 22.4 H15.6 L12.8 16.0 C13.3 17.2 14.2 18.2 15.6 18.6 C18.5 19.3 21.2 17.6 21.2 14.5 C21.2 9.6 13.9 4.4 12 1.0 Z"
+        />
+      )}
+    </svg>
+  );
+}
+
+function CourtEmblem({ rank, red, suit }: { rank: number; red: boolean; suit: number }) {
   const accent = red ? "#b91c2b" : "#1b365d";
   const secondary = red ? "#1b365d" : "#b91c2b";
   return (
@@ -189,8 +230,12 @@ function CourtEmblem({ rank, red, symbol }: { rank: number; red: boolean; symbol
           )}
         </g>
       </svg>
-      <span className="card-court-pip top">{symbol}</span>
-      <span className="card-court-pip bottom">{symbol}</span>
+      <span className="card-court-pip top">
+        <SuitGlyph suit={suit} />
+      </span>
+      <span className="card-court-pip bottom">
+        <SuitGlyph suit={suit} />
+      </span>
     </span>
   );
 }
@@ -203,7 +248,9 @@ function CardBackArt() {
       <span className="card-back-corner bl" />
       <span className="card-back-corner br" />
       <span className="card-back-medallion">
-        <span className="card-back-medallion-inner">♠</span>
+        <span className="card-back-medallion-inner">
+          <SuitGlyph suit={3} />
+        </span>
       </span>
     </span>
   );
@@ -286,13 +333,17 @@ export function PlayingCard({
           <span className="card-3d-frame" aria-hidden="true" />
           <span className={`card-corner ${c.label === "10" ? "is-ten" : ""}`}>
             <span className="card-rank">{c.label}</span>
-            <span className="card-corner-suit">{c.symbol}</span>
+            <span className="card-corner-suit">
+              <SuitGlyph suit={c.suit} />
+            </span>
           </span>
 
           {isAce ? (
             <span className={`card-ace-center ${isAceOfSpades ? "is-spades" : ""}`}>
               {isAceOfSpades && <span className="card-ace-ring" aria-hidden="true" />}
-              <span className="card-symbol">{c.symbol}</span>
+              <span className="card-symbol">
+                <SuitGlyph suit={c.suit} />
+              </span>
               {isAceOfSpades && (
                 <span className="card-ace-mark" aria-hidden="true">
                   PIFE CLUB
@@ -300,7 +351,7 @@ export function PlayingCard({
               )}
             </span>
           ) : isCourt ? (
-            <CourtEmblem rank={c.value} red={c.red} symbol={c.symbol} />
+            <CourtEmblem rank={c.value} red={c.red} suit={c.suit} />
           ) : (
             <span className={`card-pip-field rank-${c.value}`} aria-hidden="true">
               {pips?.map(([x, y, flip], idx) => (
@@ -309,7 +360,7 @@ export function PlayingCard({
                   className={`card-pip ${flip ? "is-flipped" : ""}`}
                   style={{ left: `${x}%`, top: `${y}%` }}
                 >
-                  {c.symbol}
+                  <SuitGlyph suit={c.suit} />
                 </span>
               ))}
             </span>
@@ -317,7 +368,9 @@ export function PlayingCard({
 
           <span className={`card-corner bottom ${c.label === "10" ? "is-ten" : ""}`}>
             <span className="card-rank">{c.label}</span>
-            <span className="card-corner-suit">{c.symbol}</span>
+            <span className="card-corner-suit">
+              <SuitGlyph suit={c.suit} />
+            </span>
           </span>
           <span className="card-3d-glare" aria-hidden="true" />
         </span>

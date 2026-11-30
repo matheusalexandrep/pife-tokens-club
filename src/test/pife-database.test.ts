@@ -99,7 +99,7 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     expect(s.top_discard).toBeNull();
   });
 
-  it("deducts loss_penalty from opponents on round win and eliminates at 0", async () => {
+  it("transfers lost opponent tokens to the round winner and eliminates opponents at 0", async () => {
     const id = await fullRoom(2, 10, 5);
     const host = players[0];
     const opp = players[1];
@@ -118,7 +118,7 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     const afterRound1 = await state(host, id);
     expect(afterRound1.lobby.status).toBe("playing");
     expect(afterRound1.phase).toBe("round_end");
-    expect(afterRound1.players.find((p) => p.user_id === host.id)?.points).toBe(10);
+    expect(afterRound1.players.find((p) => p.user_id === host.id)?.points).toBe(15);
     expect(afterRound1.players.find((p) => p.user_id === opp.id)?.points).toBe(5);
 
     await action(host, "next_round", id);
@@ -135,6 +135,7 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     const finished = await state(host, id);
     expect(finished.lobby.status).toBe("finished");
     expect(finished.winner_id).toBe(host.id);
+    expect(finished.players.find((p) => p.user_id === host.id)?.points).toBe(20);
     expect(finished.players.find((p) => p.user_id === opp.id)?.points).toBe(0);
   });
 

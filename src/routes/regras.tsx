@@ -128,8 +128,8 @@ function Rules() {
             <h2 className="text-foreground text-lg mb-3">05 · Tokens da partida</h2>
             <p>
               Os tokens existem <strong>apenas dentro da partida</strong> — não há carteira fixa nem
-              dinheiro real. Sempre que alguém bate, apenas os oponentes perdem o valor definido,
-              até restar um campeão.
+              dinheiro real. Sempre que alguém bate, cada oponente perde o valor definido e quem
+              bateu recebe todos os tokens perdidos pelos oponentes, até restar um campeão.
             </p>
           </section>
         </div>

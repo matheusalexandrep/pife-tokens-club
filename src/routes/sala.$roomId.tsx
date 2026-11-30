@@ -1664,8 +1664,8 @@ function GameRoom() {
                       : `${findName(room.round_winner_id)} bateu na rodada ${roundNumber}!`}
                   </h2>
                   <p className="text-xs text-muted-foreground">
-                    Os oponentes perderam {tokenFormat(lossPenalty)}{" "}
-                    {lossPenalty === 1 ? "token" : "tokens"}.
+                    Cada oponente perdeu {tokenFormat(lossPenalty)}{" "}
+                    {lossPenalty === 1 ? "token" : "tokens"}, transferidos para quem bateu.
                   </p>
                 </div>
 
@@ -2039,7 +2039,7 @@ function GameRoom() {
                           seconds > 0 &&
                           seconds <= TURN_CRITICAL_SECONDS ? (
                             <BellRing size={20} />
-                          ) : readyToWin || canStealWin ? (
+                          ) : canStealWin ? (
                             <Sparkles size={20} />
                           ) : myTurn && !own?.abandoned && !ownEliminated && !ownSittingOut ? (
                             <BellRing size={20} />
@@ -2061,13 +2061,11 @@ function GameRoom() {
                                       ? "Oponente ausente"
                                       : myTurn && seconds > 0 && seconds <= TURN_CRITICAL_SECONDS
                                         ? `Tempo acabando! (${seconds}s)`
-                                        : readyToWin
-                                          ? "Pronto para bater"
-                                          : canStealWin && !myTurn
-                                            ? "Bata com a lixeira"
-                                            : myTurn
-                                              ? "É a sua vez"
-                                              : "Jogando agora"}
+                                        : canStealWin && !myTurn
+                                          ? "Bata com a lixeira"
+                                          : myTurn
+                                            ? "É a sua vez"
+                                            : "Jogando agora"}
                           </span>
                           <h2 className="turn-banner-title">
                             {own?.abandoned
@@ -2080,15 +2078,13 @@ function GameRoom() {
                                     ? `${ownName}, seus tokens acabaram nesta partida.`
                                     : soleWaitingOpponentReturn
                                       ? "Aguardando retorno do oponente…"
-                                      : readyToWin
-                                        ? `${ownName}, é a sua vez — você já pode bater!`
-                                        : canStealWin && !myTurn
-                                          ? `${ownName}, a lixeira fecha o seu jogo!`
-                                          : myTurn
-                                            ? room.phase === "draw"
-                                              ? `${ownName}, é a sua vez de jogar!`
-                                              : `${ownName}, é a sua vez — faça seu descarte!`
-                                            : `É a vez de ${activePlayerName} jogar!`}
+                                      : canStealWin && !myTurn
+                                        ? `${ownName}, a lixeira fecha o seu jogo!`
+                                        : myTurn
+                                          ? room.phase === "draw"
+                                            ? `${ownName}, é a sua vez de jogar!`
+                                            : `${ownName}, é a sua vez — faça seu descarte!`
+                                          : `É a vez de ${activePlayerName} jogar!`}
                           </h2>
                           <p className="turn-banner-subtitle">
                             {own?.abandoned
@@ -2101,21 +2097,19 @@ function GameRoom() {
                                     ? `Aguardando o encerramento da partida · ${activePlayerName} está na vez.`
                                     : soleWaitingOpponentReturn
                                       ? `Se o oponente não voltar em ${opponentReturnSeconds ?? 0}s, você vence a partida automaticamente.`
-                                      : readyToWin
-                                        ? "Jogo válido completo! Clique em Bater para vencer a rodada."
-                                        : canStealWin && !myTurn
-                                          ? 'Clique em "Bater com lixeira" agora para furar a fila e vencer a rodada.'
-                                          : myTurn
-                                            ? room.phase === "draw"
-                                              ? isSecondDrawTurn
-                                                ? "Você devolveu a 1ª carta — agora puxe sua 2ª carta do monte!"
-                                                : "Clique em Puxar sobre o monte ou arraste uma carta para sua mão."
-                                              : canReturnForSecondDraw
-                                                ? "1ª jogada: devolva a mesma carta que puxou para ter direito a uma 2ª puxada do monte (ou descarte outra para passar a vez)."
-                                                : "Clique em uma carta para descartar, arraste para a mesa ou clique em Bater."
-                                            : room.phase === "draw"
-                                              ? `${activePlayerName} está escolhendo entre comprar do monte ou pegar a lixeira.`
-                                              : `${activePlayerName} comprou uma carta e está escolhendo qual descartar.`}
+                                      : canStealWin && !myTurn
+                                        ? 'Clique em "Bater com lixeira" agora para furar a fila e vencer a rodada.'
+                                        : myTurn
+                                          ? room.phase === "draw"
+                                            ? isSecondDrawTurn
+                                              ? "Você devolveu a 1ª carta — agora puxe sua 2ª carta do monte!"
+                                              : "Clique em Puxar sobre o monte ou arraste uma carta para sua mão."
+                                            : canReturnForSecondDraw
+                                              ? "1ª jogada: devolva a mesma carta que puxou para ter direito a uma 2ª puxada do monte (ou descarte outra para passar a vez)."
+                                              : "Clique em uma carta para descartar, arraste para a mesa ou clique em Bater."
+                                          : room.phase === "draw"
+                                            ? `${activePlayerName} está escolhendo entre comprar do monte ou pegar a lixeira.`
+                                            : `${activePlayerName} comprou uma carta e está escolhendo qual descartar.`}
                           </p>
                         </div>
                       </div>
