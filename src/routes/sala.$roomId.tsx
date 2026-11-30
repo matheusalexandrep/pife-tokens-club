@@ -718,7 +718,12 @@ function GameRoom() {
           },
         });
         if (name === "leave") {
-          if (room?.lobby.status === "playing" && room.lobby.player_count > 1 && !ownWaiting) {
+          if (
+            room?.lobby.status === "playing" &&
+            room.lobby.player_count > 1 &&
+            !ownWaiting &&
+            !ownEliminated
+          ) {
             try {
               window.sessionStorage.setItem(
                 "pife_return_grace_v1",
@@ -750,7 +755,7 @@ function GameRoom() {
         setBusy(false);
       }
     },
-    [act, navigate, ownWaiting, player, query, room, roomId, selected],
+    [act, navigate, ownEliminated, ownWaiting, player, query, room, roomId, selected],
   );
 
   async function handleJoinWithName(e: FormEvent<HTMLFormElement>) {
@@ -1607,7 +1612,7 @@ function GameRoom() {
                                   : p.abandoned
                                     ? " · Saiu"
                                     : eliminated
-                                      ? " · Eliminado"
+                                      ? " · Desclassificado"
                                       : ""
                               }`}
                         </h3>
@@ -1709,7 +1714,7 @@ function GameRoom() {
                                   : p.abandoned
                                     ? " · Saiu"
                                     : eliminated
-                                      ? " · Eliminado"
+                                      ? " · Desclassificado"
                                       : ` · -${tokenFormat(lossPenalty)}`
                               }`}
                         </small>
@@ -1773,7 +1778,11 @@ function GameRoom() {
                                   : waiting
                                     ? "Na fila"
                                     : `${tokenFormat(p.points)} tokens${
-                                        p.abandoned ? " · Saiu" : eliminated ? " · Eliminado" : ""
+                                        p.abandoned
+                                          ? " · Saiu"
+                                          : eliminated
+                                            ? " · Desclassificado"
+                                            : ""
                                       }`
                               : "Aguardando…"}
                           </small>
@@ -2056,7 +2065,7 @@ function GameRoom() {
                                 : ownWaitingRound
                                   ? "Próxima rodada"
                                   : ownEliminated
-                                    ? "Eliminado"
+                                    ? "Desclassificado"
                                     : soleWaitingOpponentReturn
                                       ? "Oponente ausente"
                                       : myTurn && seconds > 0 && seconds <= TURN_CRITICAL_SECONDS
@@ -2075,7 +2084,7 @@ function GameRoom() {
                                 : ownWaitingRound
                                   ? `${ownName}, você saiu desta rodada.`
                                   : ownEliminated
-                                    ? `${ownName}, seus tokens acabaram nesta partida.`
+                                    ? `${ownName}, você foi desclassificado!`
                                     : soleWaitingOpponentReturn
                                       ? "Aguardando retorno do oponente…"
                                       : canStealWin && !myTurn
@@ -2094,7 +2103,7 @@ function GameRoom() {
                                 : ownWaitingRound
                                   ? `Você passou de ${LEAVE_RETURN_GRACE_SECONDS}s fora e entrará automaticamente quando começar a próxima rodada.`
                                   : ownEliminated
-                                    ? `Aguardando o encerramento da partida · ${activePlayerName} está na vez.`
+                                    ? `Seus tokens chegaram a 0 · ${activePlayerName} está jogando agora. Você pode acompanhar ou sair da sala.`
                                     : soleWaitingOpponentReturn
                                       ? `Se o oponente não voltar em ${opponentReturnSeconds ?? 0}s, você vence a partida automaticamente.`
                                       : canStealWin && !myTurn
@@ -2113,20 +2122,32 @@ function GameRoom() {
                           </p>
                         </div>
                       </div>
-                      <span
-                        className={`turn-timer-pill ${
-                          soleWaitingOpponentReturn
-                            ? "is-warning"
-                            : seconds <= TURN_CRITICAL_SECONDS
-                              ? "is-critical"
-                              : seconds <= TURN_WARNING_SECONDS
-                                ? "is-warning"
-                                : ""
-                        }`}
-                      >
-                        <Clock size={15} />
-                        {soleWaitingOpponentReturn ? (opponentReturnSeconds ?? 0) : seconds}s
-                      </span>
+                      {ownEliminated ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => void action("leave")}
+                        >
+                          <LogOut size={14} />
+                          Sair da sala
+                        </Button>
+                      ) : (
+                        <span
+                          className={`turn-timer-pill ${
+                            soleWaitingOpponentReturn
+                              ? "is-warning"
+                              : seconds <= TURN_CRITICAL_SECONDS
+                                ? "is-critical"
+                                : seconds <= TURN_WARNING_SECONDS
+                                  ? "is-warning"
+                                  : ""
+                          }`}
+                        >
+                          <Clock size={15} />
+                          {soleWaitingOpponentReturn ? (opponentReturnSeconds ?? 0) : seconds}s
+                        </span>
+                      )}
                     </div>
                     {!ownEliminated && !ownSittingOut && (
                       <>
@@ -2297,11 +2318,13 @@ function GameRoom() {
             <DialogDescription>
               {ownWaiting
                 ? "Você sairá da fila de espera para a próxima partida."
-                : room?.lobby.status === "playing"
-                  ? `Ao sair agora, você tem até ${LEAVE_RETURN_GRACE_SECONDS} segundos para retornar. Se não voltar a tempo, suas cartas voltam por baixo do monte (ou o oponente vence se ficar sozinho na sala). Se ninguém ficar no lobby, a sala é desfeita.`
-                  : room && room.lobby.player_count <= 1
-                    ? "Como não ficará ninguém no lobby, a sala será desfeita imediatamente."
-                    : "Você pode voltar ao salão e escolher outra mesa."}
+                : ownEliminated
+                  ? "Você foi desclassificado desta partida (0 tokens) e voltará ao salão."
+                  : room?.lobby.status === "playing"
+                    ? `Ao sair agora, você tem até ${LEAVE_RETURN_GRACE_SECONDS} segundos para retornar. Se não voltar a tempo, suas cartas voltam por baixo do monte (ou o oponente vence se ficar sozinho na sala). Se ninguém ficar no lobby, a sala é desfeita.`
+                    : room && room.lobby.player_count <= 1
+                      ? "Como não ficará ninguém no lobby, a sala será desfeita imediatamente."
+                      : "Você pode voltar ao salão e escolher outra mesa."}
             </DialogDescription>
           </DialogHeader>
           <div className="flex gap-3 justify-end">

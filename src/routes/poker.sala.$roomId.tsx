@@ -94,7 +94,12 @@ function seatStatusMeta(
   status: string,
 ): { label: string; tone: "winner" | "thinking" | "allin" | "fold" | "spectator" | "waiting" } {
   if (isWinner) return { label: "Vencedor", tone: "winner" };
-  if (p.spectating) return { label: "Espectador", tone: "spectator" };
+  if (p.spectating) {
+    return {
+      label: p.chips <= 0 ? "Desclassificado" : "Espectador",
+      tone: "spectator",
+    };
+  }
   if (p.waiting_next_hand) return { label: "Próx. mão", tone: "waiting" };
   if (p.folded) return { label: "Fold", tone: "fold" };
   if (p.all_in) return { label: "All-in", tone: "allin" };
@@ -524,10 +529,12 @@ function PokerRoomPage() {
                   <Eye size={18} />
                 </span>
                 <div className="turn-banner-copy">
-                  <span className="turn-banner-badge">Modo espectador</span>
-                  <h2 className="turn-banner-title">Suas fichas acabaram nesta partida</h2>
+                  <span className="turn-banner-badge">Desclassificado</span>
+                  <h2 className="turn-banner-title">
+                    Suas fichas chegaram a 0 — você foi desclassificado
+                  </h2>
                   <p className="turn-banner-subtitle">
-                    Você pode continuar acompanhando a mesa como espectador ou sair quando quiser.
+                    Você pode acompanhar o restante da mesa como espectador ou sair quando quiser.
                   </p>
                 </div>
               </div>

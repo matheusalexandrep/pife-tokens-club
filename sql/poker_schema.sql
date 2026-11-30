@@ -524,6 +524,14 @@ BEGIN
     summary_text := 'Showdown: ' || coalesce(summary_text, 'Mão encerrada');
   END IF;
 
+  -- Immediately disqualify players whose chip stack reached 0
+  UPDATE public.poker_members
+  SET spectating = true
+  WHERE lobby_id = p_room
+    AND NOT abandoned
+    AND NOT waiting_next_hand
+    AND chips <= 0;
+
   UPDATE public.poker_states
   SET
     phase = 'showdown',

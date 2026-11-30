@@ -589,4 +589,57 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     expect(afterDiscardB.phase).toBe("draw");
     expect(afterDiscardB.first_turn_extra_draw).toBe(false);
   });
+
+  it("disqualifies a player immediately upon reaching 0 tokens in a 3-player match while others keep playing", async () => {
+    const p1 = players[0]!;
+    const p2 = players[1]!;
+    const p3 = players[2]!;
+    const id = await fullRoom(3, 10, 5);
+
+    // Put p3 at 5 tokens so losing 1 round drops p3 to 0 (disqualified), while p2 drops to 5 and stays alive
+    await sql.query(
+      "UPDATE public.lobby_members SET points = 5 WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
+      [id, p3.id],
+    );
+    await sql.query(
+      "UPDATE public.game_states SET turn_id = $1::uuid, phase = 'discard' WHERE lobby_id = $2::uuid",
+      [p1.id, id],
+    );
+    await sql.query(
+      "UPDATE public.lobby_members SET hand = ARRAY[0,1,2,16,17,18,32,33,34,50] WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
+      [id, p1.id],
+    );
+
+    await action(p1, "win", id, { card: 50 });
+    const afterWin = await state(p1, id);
+    expect(afterWin.lobby.status).toBe("playing");
+    expect(afterWin.phase).toBe("round_end");
+
+    const p1Row = afterWin.players.find((pl) => pl.user_id === p1.id)!;
+    const p2Row = afterWin.players.find((pl) => pl.user_id === p2.id)!;
+    const p3Row = afterWin.players.find((pl) => pl.user_id === p3.id)!;
+    expect(p1Row.points).toBe(20); // gained 5 from p2 + 5 from p3
+    expect(p2Row.points).toBe(5);
+    expect(p2Row.eliminated).toBe(false);
+    expect(p3Row.points).toBe(0);
+    expect(p3Row.eliminated).toBe(true);
+    expect(p3Row.card_count).toBe(0);
+
+    // Disqualified player p3 cannot start the next round
+    await expect(action(p3, "next_round", id)).rejects.toThrow("desclassificados");
+
+    // p1 starts round 2 -> p1 & p2 receive 9 cards, disqualified p3 gets 0 cards and cannot draw
+    await action(p1, "next_round", id);
+    const round2 = await state(p1, id);
+    expect(round2.players.find((pl) => pl.user_id === p1.id)?.card_count).toBe(9);
+    expect(round2.players.find((pl) => pl.user_id === p2.id)?.card_count).toBe(9);
+    expect(round2.players.find((pl) => pl.user_id === p3.id)?.card_count).toBe(0);
+    await expect(action(p3, "draw", id)).rejects.toThrow("desclassificado");
+
+    // Disqualified player p3 can leave immediately without affecting the active match
+    await action(p3, "leave", id);
+    const afterLeave = await state(p1, id);
+    expect(afterLeave.lobby.status).toBe("playing");
+    expect(afterLeave.players.find((pl) => pl.user_id === p3.id)).toBeUndefined();
+  });
 });

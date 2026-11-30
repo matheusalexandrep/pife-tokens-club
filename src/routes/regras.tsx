@@ -129,7 +129,8 @@ function Rules() {
             <p>
               Os tokens existem <strong>apenas dentro da partida</strong> — não há carteira fixa nem
               dinheiro real. Sempre que alguém bate, cada oponente perde o valor definido e quem
-              bateu recebe todos os tokens perdidos pelos oponentes, até restar um campeão.
+              bateu recebe todos os tokens perdidos pelos oponentes. Quem chegar a 0 tokens é
+              desclassificado da partida, até restar um campeão.
             </p>
           </section>
         </div>

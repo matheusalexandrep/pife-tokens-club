@@ -649,9 +649,13 @@ DECLARE
   present_cnt integer;
   next_host uuid;
 BEGIN
-  -- Remove anyone still absent when the new round starts; reinstate returning players waiting for next round
+  -- Remove anyone still absent when the new round starts; disqualify 0-token players; reinstate returning players waiting for next round
   DELETE FROM public.lobby_members
   WHERE lobby_id = p_room AND left_at IS NOT NULL;
+
+  UPDATE public.lobby_members
+  SET eliminated = true, hand = '{}', hand_motion = NULL
+  WHERE lobby_id = p_room AND points <= 0 AND NOT waiting_next_match;
 
   UPDATE public.lobby_members
   SET waiting_next_round = false
@@ -1018,7 +1022,7 @@ BEGIN
   END IF;
 
   IF v_action = 'leave' THEN
-    IF l.status IN ('waiting', 'finished') OR p.waiting_next_match THEN
+    IF l.status IN ('waiting', 'finished') OR p.waiting_next_match OR p.eliminated OR p.points <= 0 THEN
       DELETE FROM public.lobby_members WHERE lobby_id = v_room AND user_id = p_player_id;
       SELECT user_id INTO next_uid
       FROM public.lobby_members
@@ -1080,8 +1084,8 @@ BEGIN
     IF g.phase <> 'round_end' THEN
       RAISE EXCEPTION 'A rodada atual ainda está em andamento.';
     END IF;
-    IF p.eliminated THEN
-      RAISE EXCEPTION 'Jogadores eliminados não podem iniciar a próxima rodada.';
+    IF p.eliminated OR p.points <= 0 THEN
+      RAISE EXCEPTION 'Jogadores desclassificados não podem iniciar a próxima rodada.';
     END IF;
 
     SELECT count(*) INTO cnt
@@ -1127,8 +1131,8 @@ BEGIN
     RETURN v_room;
   END IF;
 
-  IF p.eliminated THEN
-    RAISE EXCEPTION 'Você foi eliminado desta partida.';
+  IF p.eliminated OR p.points <= 0 THEN
+    RAISE EXCEPTION 'Você foi desclassificado desta partida.';
   END IF;
 
   IF v_action = 'win_discard' THEN
@@ -1200,7 +1204,9 @@ BEGIN
     UPDATE public.lobby_members
     SET
       points = GREATEST(0, points - l.loss_penalty),
-      eliminated = (points - l.loss_penalty <= 0)
+      eliminated = (points - l.loss_penalty <= 0),
+      hand = CASE WHEN points - l.loss_penalty <= 0 THEN '{}' ELSE hand END,
+      hand_motion = CASE WHEN points - l.loss_penalty <= 0 THEN NULL ELSE hand_motion END
     WHERE lobby_id = v_room
       AND user_id <> p_player_id
       AND NOT abandoned
@@ -1361,7 +1367,9 @@ BEGIN
     UPDATE public.lobby_members
     SET
       points = GREATEST(0, points - l.loss_penalty),
-      eliminated = (points - l.loss_penalty <= 0)
+      eliminated = (points - l.loss_penalty <= 0),
+      hand = CASE WHEN points - l.loss_penalty <= 0 THEN '{}' ELSE hand END,
+      hand_motion = CASE WHEN points - l.loss_penalty <= 0 THEN NULL ELSE hand_motion END
     WHERE lobby_id = v_room
       AND user_id <> p_player_id
       AND NOT abandoned
