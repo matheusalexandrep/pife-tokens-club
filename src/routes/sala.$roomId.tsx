@@ -16,7 +16,6 @@ import {
   Coins,
   Copy,
   LogOut,
-  Shuffle,
   Sparkles,
   Trophy,
   ArrowDownToLine,
@@ -64,7 +63,6 @@ import {
   lobbyEmptyRemainingSeconds,
   lobbyLossPenalty,
   lobbyMatchTokens,
-  orderCards,
   playerDisplayName,
   playerInitials,
   tokenFormat,
@@ -188,7 +186,6 @@ function GameRoom() {
   const [flyingCards, setFlyingCards] = useState<FlyingCard[]>([]);
   const [justArrivedCard, setJustArrivedCard] = useState<number | null>(null);
   const [dealingWave, setDealingWave] = useState(false);
-  const [sortingWave, setSortingWave] = useState(false);
   const [discardLandedKey, setDiscardLandedKey] = useState(0);
   const [leave, setLeave] = useState(false);
   const [seconds, setSeconds] = useState(0);
@@ -222,7 +219,6 @@ function GameRoom() {
   const flightTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const arrivalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const sortTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const turnAlertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const idleMotionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastMotionSentRef = useRef<{ sig: string; at: number }>({ sig: "", at: 0 });
@@ -348,7 +344,6 @@ function GameRoom() {
       oppTimersRef.current.clear();
       if (arrivalTimerRef.current) clearTimeout(arrivalTimerRef.current);
       if (dealTimerRef.current) clearTimeout(dealTimerRef.current);
-      if (sortTimerRef.current) clearTimeout(sortTimerRef.current);
       if (turnAlertTimerRef.current) clearTimeout(turnAlertTimerRef.current);
       if (idleMotionTimerRef.current) clearTimeout(idleMotionTimerRef.current);
     },
@@ -2422,10 +2417,9 @@ function GameRoom() {
                                   style={
                                     {
                                       "--deal-delay": `${idx * 45}ms`,
-                                      "--sort-delay": `${idx * 28}ms`,
                                     } as CSSProperties
                                   }
-                                  className={`card-draggable ${isDragged ? "card-dragging-slot" : ""} ${justArrivedCard === c ? "card-just-arrived" : ""} ${dealingWave ? "card-dealing-3d" : ""} ${sortingWave ? "card-sorting-3d" : ""}`}
+                                  className={`card-draggable ${isDragged ? "card-dragging-slot" : ""} ${justArrivedCard === c ? "card-just-arrived" : ""} ${dealingWave ? "card-dealing-3d" : ""}`}
                                   onPointerDown={(e) => startCardDrag(e, "hand", c)}
                                   onClick={() => {
                                     if (suppressClickRef.current) return;
@@ -2437,20 +2431,6 @@ function GameRoom() {
                           })}
                         </div>
                         <div className="table-controls">
-                          <Button
-                            variant="ghost"
-                            onClick={() => {
-                              setHand(orderCards(hand));
-                              setSelected(null);
-                              setSortingWave(true);
-                              emitHandMotion("sort", 0, Math.max(0, hand.length - 1), true);
-                              if (sortTimerRef.current) clearTimeout(sortTimerRef.current);
-                              sortTimerRef.current = setTimeout(() => setSortingWave(false), 550);
-                            }}
-                          >
-                            <Shuffle />
-                            Organizar
-                          </Button>
                           <Button
                             disabled={!canPressWin}
                             onClick={() =>

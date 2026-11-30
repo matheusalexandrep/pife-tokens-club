@@ -784,4 +784,30 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
       Boolean(afterAfk6.initial_draw_resolved_at) || (afterAfk6.initial_draw_round ?? 1) >= 2,
     ).toBe(true);
   });
+
+  it("does not allow a queued player (waiting_next_match) to hold a lobby open when all active players leave", async () => {
+    const p1 = players[0]!;
+    const p2 = players[1]!;
+    const queued = players[2]!;
+
+    const id = await makeRoom(6, 10, 2, 9);
+    await action(p2, "join", id, { player_name: p2.name });
+    await action(p1, "start", id);
+    await completeInitialDraw(id, [p1, p2]);
+
+    // 3rd player joins mid-match -> enters waiting queue (waiting_next_match = true)
+    await action(queued, "join", id, { player_name: queued.name });
+    const queuedView = await state(queued, id);
+    expect(queuedView.players.find((pl) => pl.user_id === queued.id)?.waiting_next_match).toBe(
+      true,
+    );
+
+    // Both active players leave -> lobby must dissolve immediately even though queued player is still present!
+    await action(p1, "leave", id);
+    await action(p2, "leave", id);
+    const remaining = (await sql.query("SELECT id FROM public.lobbies WHERE id = $1::uuid", [
+      id,
+    ])) as Array<{ id: string }>;
+    expect(remaining).toHaveLength(0);
+  });
 });

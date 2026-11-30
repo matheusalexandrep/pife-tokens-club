@@ -750,7 +750,16 @@ BEGIN
     AND left_at IS NULL
     AND last_seen_at > now() - interval '30 seconds';
 
-  IF present_cnt = 0 THEN
+  -- Queued players (waiting_next_match) must never keep a lobby alive by themselves
+  IF present_cnt = 0 OR NOT EXISTS (
+    SELECT 1
+    FROM public.lobby_members
+    WHERE lobby_id = p_room
+      AND NOT abandoned
+      AND left_at IS NULL
+      AND NOT waiting_next_match
+      AND last_seen_at > now() - interval '30 seconds'
+  ) THEN
     DELETE FROM public.lobbies WHERE id = p_room;
     RETURN;
   END IF;
@@ -787,6 +796,7 @@ BEGIN
       WHERE m.lobby_id = l.id
         AND NOT m.abandoned
         AND m.left_at IS NULL
+        AND NOT m.waiting_next_match
         AND m.last_seen_at > now() - interval '30 seconds'
     )
     OR (
@@ -1259,7 +1269,11 @@ BEGIN
       SELECT count(*) INTO new_count
       FROM public.lobby_members
       WHERE lobby_id = v_room AND NOT abandoned AND left_at IS NULL;
-      IF new_count = 0 THEN
+      IF new_count = 0 OR NOT EXISTS (
+        SELECT 1
+        FROM public.lobby_members
+        WHERE lobby_id = v_room AND NOT abandoned AND left_at IS NULL AND NOT waiting_next_match
+      ) THEN
         DELETE FROM public.lobbies WHERE id = v_room;
       ELSE
         UPDATE public.lobbies
@@ -1279,7 +1293,11 @@ BEGIN
       FROM public.lobby_members
       WHERE lobby_id = v_room AND NOT abandoned AND left_at IS NULL;
 
-      IF new_count = 0 THEN
+      IF new_count = 0 OR NOT EXISTS (
+        SELECT 1
+        FROM public.lobby_members
+        WHERE lobby_id = v_room AND NOT abandoned AND left_at IS NULL AND NOT waiting_next_match
+      ) THEN
         DELETE FROM public.lobbies WHERE id = v_room;
       ELSE
         SELECT user_id INTO next_host
