@@ -97,11 +97,14 @@ function Rules() {
           <section>
             <h2 className="text-foreground text-lg mb-3">03 · A sua vez</h2>
             <p>
-              Compre uma carta do monte ou pegue a última carta da lixeira. Organize sua mão,
-              descarte uma carta e passe a vez. Você tem 30 segundos (com aviso sonoro nos 15
-              segundos finais, ficando mais intenso nos últimos 10s); se o tempo acabar, uma carta
-              da sua mão que não combina com o jogo é descartada automaticamente, uma nova é puxada
-              do monte (se ainda não tiver comprado) e a vez passa adiante.
+              Compre uma carta do monte ou pegue a última carta da lixeira. Na primeira jogada da
+              rodada (com a lixeira vazia), o primeiro jogador tem direito a puxar até 2 cartas do
+              monte — desde que devolva para a lixeira a mesma carta que acabou de puxar; se
+              descartar outra carta da mão, a vez passa normalmente. Organize sua mão, descarte uma
+              carta e passe a vez. Você tem 20 segundos (com aviso sonoro nos 12 segundos finais,
+              ficando mais intenso nos últimos 10s); se o tempo acabar, uma carta da sua mão que não
+              combina com o jogo é descartada automaticamente, uma nova é puxada do monte (se ainda
+              não tiver comprado) e a vez passa adiante.
             </p>
           </section>
           <section>

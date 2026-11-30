@@ -772,6 +772,27 @@ function GameRoom() {
     !ownEliminated &&
     !ownSittingOut;
 
+  const canPickupDiscard = Boolean(
+    drawEnabled && room && room.top_discard !== null && room.last_discard_by !== player?.id,
+  );
+
+  const canReturnForSecondDraw = Boolean(
+    myTurn &&
+    room?.lobby.status === "playing" &&
+    room.phase === "discard" &&
+    room.first_turn_extra_draw &&
+    room.last_drawn_card !== null &&
+    room.last_drawn_card !== undefined,
+  );
+
+  const isSecondDrawTurn = Boolean(
+    myTurn &&
+    room?.lobby.status === "playing" &&
+    room.phase === "draw" &&
+    room.top_discard !== null &&
+    room.last_discard_by === player?.id,
+  );
+
   const canDiscard = Boolean(
     !busy &&
     myTurn &&
@@ -1014,7 +1035,7 @@ function GameRoom() {
   const triggerAnimatedPickup = useCallback(() => {
     if (busy || room?.top_discard === null || room?.top_discard === undefined) return;
     const discardRect = discardPileRef.current?.getBoundingClientRect();
-    if (drawEnabled) {
+    if (canPickupDiscard) {
       if (soundOn) playCardDrawSound();
       if (discardRect) {
         const target = getHandTargetPoint();
@@ -1074,8 +1095,8 @@ function GameRoom() {
   }, [
     action,
     busy,
+    canPickupDiscard,
     canStealWin,
-    drawEnabled,
     getHandTargetPoint,
     launchFlight,
     room?.top_discard,
@@ -1911,13 +1932,13 @@ function GameRoom() {
                               <small>MONTE · {room.deck_count} cartas</small>
                             </div>
                             <div className="deck-pile">
-                              {(drawEnabled || canStealWin) &&
+                              {(canPickupDiscard || canStealWin) &&
                                 !busy &&
                                 room.top_discard !== null &&
                                 !dragState?.active && (
                                   <button
                                     type="button"
-                                    className={`pile-action-btn ${!drawEnabled && canStealWin ? "is-steal" : ""}`}
+                                    className={`pile-action-btn ${!canPickupDiscard && canStealWin ? "is-steal" : ""}`}
                                     onPointerDown={(e) =>
                                       startCardDrag(e, "discard", room.top_discard)
                                     }
@@ -1926,7 +1947,7 @@ function GameRoom() {
                                       triggerAnimatedPickup();
                                     }}
                                   >
-                                    {!drawEnabled && canStealWin ? (
+                                    {!canPickupDiscard && canStealWin ? (
                                       <>
                                         <Trophy size={13} />
                                         Bater
@@ -1949,18 +1970,22 @@ function GameRoom() {
                                     <PlayingCard
                                       key={`${room.top_discard}-${discardLandedKey}`}
                                       id={room.top_discard}
-                                      className={`${drawEnabled || canStealWin ? "card-draggable" : ""} ${dragState?.active && dragState.source === "discard" ? "card-drag-origin" : ""} ${discardLandedKey > 0 ? "card-discard-landed" : ""}`}
-                                      onPointerDown={(e) =>
-                                        startCardDrag(e, "discard", room.top_discard)
-                                      }
+                                      className={`${canPickupDiscard || canStealWin ? "card-draggable" : ""} ${dragState?.active && dragState.source === "discard" ? "card-drag-origin" : ""} ${discardLandedKey > 0 ? "card-discard-landed" : ""}`}
+                                      onPointerDown={(e) => {
+                                        if (!canPickupDiscard && !canStealWin) return;
+                                        startCardDrag(e, "discard", room.top_discard);
+                                      }}
                                       onClick={() => {
                                         if (suppressClickRef.current) return;
+                                        if (!canPickupDiscard && !canStealWin) return;
                                         triggerAnimatedPickup();
                                       }}
                                     />
                                   </div>
                                 ) : (
-                                  <div className="playing-card bg-secondary" />
+                                  <div className="discard-empty-slot" aria-label="Lixeira vazia">
+                                    <span>Vazia</span>
+                                  </div>
                                 )}
                               </div>
                               <small>
@@ -2082,8 +2107,12 @@ function GameRoom() {
                                           ? 'Clique em "Bater com lixeira" agora para furar a fila e vencer a rodada.'
                                           : myTurn
                                             ? room.phase === "draw"
-                                              ? "Clique em Puxar sobre o monte ou arraste uma carta para sua mão."
-                                              : "Clique em uma carta para descartar, arraste para a mesa ou clique em Bater."
+                                              ? isSecondDrawTurn
+                                                ? "Você devolveu a 1ª carta — agora puxe sua 2ª carta do monte!"
+                                                : "Clique em Puxar sobre o monte ou arraste uma carta para sua mão."
+                                              : canReturnForSecondDraw
+                                                ? "1ª jogada: devolva a mesma carta que puxou para ter direito a uma 2ª puxada do monte (ou descarte outra para passar a vez)."
+                                                : "Clique em uma carta para descartar, arraste para a mesa ou clique em Bater."
                                             : room.phase === "draw"
                                               ? `${activePlayerName} está escolhendo entre comprar do monte ou pegar a lixeira.`
                                               : `${activePlayerName} comprou uma carta e está escolhendo qual descartar.`}
@@ -2140,7 +2169,9 @@ function GameRoom() {
                                     }}
                                   >
                                     <ArrowUpFromLine size={12} />
-                                    Descartar
+                                    {canReturnForSecondDraw && room.last_drawn_card === c
+                                      ? "Devolver (2ª puxada)"
+                                      : "Descartar"}
                                   </button>
                                 )}
                                 <PlayingCard

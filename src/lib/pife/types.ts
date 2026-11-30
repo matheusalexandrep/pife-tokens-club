@@ -18,8 +18,8 @@ export type Lobby = {
 
 export const EMPTY_LOBBY_TTL_SECONDS = 0;
 export const LEAVE_RETURN_GRACE_SECONDS = 10;
-export const TURN_TIMEOUT_SECONDS = 30;
-export const TURN_WARNING_SECONDS = 15;
+export const TURN_TIMEOUT_SECONDS = 20;
+export const TURN_WARNING_SECONDS = 12;
 export const TURN_CRITICAL_SECONDS = 10;
 export const MIN_LOBBY_CAPACITY = 2;
 export const MAX_LOBBY_CAPACITY = 6;
@@ -87,6 +87,8 @@ export type Room = {
   round_number?: number;
   round_winner_id?: string | null;
   last_discard_by?: string | null;
+  first_turn_extra_draw?: boolean;
+  last_drawn_card?: number | null;
   winner_id: string | null;
   revealed: number[][];
   updated_at: string;

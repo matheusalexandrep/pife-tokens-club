@@ -100,7 +100,7 @@ export type PokerRoom = {
 export const POKER_MIN_CAPACITY = 2;
 export const POKER_MAX_CAPACITY = 6;
 export const POKER_CAPACITIES = [2, 3, 4, 5, 6] as const;
-export const POKER_TURN_TIMEOUT_SECONDS = 30;
+export const POKER_TURN_TIMEOUT_SECONDS = 20;
 export const POKER_NEXT_HAND_DELAY_SECONDS = 7;
 
 export const POKER_HAND_NAMES: Record<number, string> = {

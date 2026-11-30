@@ -95,7 +95,8 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     expect(s.players).toHaveLength(6);
     expect(s.players.map((p) => p.card_count)).toEqual([9, 9, 9, 9, 9, 9]);
     expect(s.players.map((p) => p.points)).toEqual([10, 10, 10, 10, 10, 10]);
-    expect(s.deck_count).toBe(49);
+    expect(s.deck_count).toBe(50);
+    expect(s.top_discard).toBeNull();
   });
 
   it("deducts loss_penalty from opponents on round win and eliminates at 0", async () => {
@@ -525,5 +526,66 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
       id,
     ])) as Array<{ id: string }>;
     expect(rows).toHaveLength(0);
+  });
+
+  it("grants the first player a 2nd draw ONLY if they return the exact card they drew from the deck", async () => {
+    const p1 = players[0]!;
+    const p2 = players[1]!;
+
+    // Scenario A: returns the exact same card drawn -> keeps turn in draw phase, cannot pick up own discard, draws 2nd card, then passes turn
+    const idA = await fullRoom(2, 5, 1, 9);
+    const startA = await state(p1, idA);
+    const firstA = startA.turn_id === p1.id ? p1 : p2;
+    const secondA = startA.turn_id === p1.id ? p2 : p1;
+    expect(startA.top_discard).toBeNull();
+    expect(startA.first_turn_extra_draw).toBe(true);
+
+    await action(firstA, "draw", idA);
+    const afterFirstDraw = await state(firstA, idA);
+    const drawnCard1 = afterFirstDraw.last_drawn_card!;
+    expect(drawnCard1).not.toBeNull();
+    // Privacy: opponent cannot see last_drawn_card
+    const oppView = await state(secondA, idA);
+    expect(oppView.last_drawn_card).toBeNull();
+
+    // Return the exact drawn card -> keeps turn in draw phase!
+    await action(firstA, "discard", idA, { card: drawnCard1 });
+    const afterReturn = await state(firstA, idA);
+    expect(afterReturn.turn_id).toBe(firstA.id);
+    expect(afterReturn.phase).toBe("draw");
+    expect(afterReturn.top_discard).toBe(drawnCard1);
+    expect(afterReturn.first_turn_extra_draw).toBe(false);
+
+    // Cannot pick up the card they just returned -> must pull 2nd card from deck
+    await expect(action(firstA, "pickup", idA)).rejects.toThrow("não pode pegar a carta");
+
+    await action(firstA, "draw", idA);
+    const afterSecondDraw = await state(firstA, idA);
+    const hand2 = afterSecondDraw.players.find((pl) => pl.user_id === firstA.id)!.hand;
+    expect(hand2).toHaveLength(10);
+    // Discarding any card after 2nd draw passes turn to secondA
+    await action(firstA, "discard", idA, { card: hand2[hand2.length - 1]! });
+    const afterPassA = await state(firstA, idA);
+    expect(afterPassA.turn_id).toBe(secondA.id);
+    expect(afterPassA.phase).toBe("draw");
+
+    // Scenario B: discards a DIFFERENT card from hand -> 2nd draw option is NOT valid, turn passes immediately
+    const idB = await fullRoom(2, 5, 1, 9);
+    const startB = await state(p1, idB);
+    const firstB = startB.turn_id === p1.id ? p1 : p2;
+    const secondB = startB.turn_id === p1.id ? p2 : p1;
+
+    await action(firstB, "draw", idB);
+    const afterDrawB = await state(firstB, idB);
+    const drawnB = afterDrawB.last_drawn_card!;
+    const otherCard = afterDrawB.players
+      .find((pl) => pl.user_id === firstB.id)!
+      .hand.find((c) => c !== drawnB)!;
+
+    await action(firstB, "discard", idB, { card: otherCard });
+    const afterDiscardB = await state(firstB, idB);
+    expect(afterDiscardB.turn_id).toBe(secondB.id);
+    expect(afterDiscardB.phase).toBe("draw");
+    expect(afterDiscardB.first_turn_extra_draw).toBe(false);
   });
 });

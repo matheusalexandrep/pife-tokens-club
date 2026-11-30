@@ -30,7 +30,7 @@ export function AppShell({
   const links = [
     {
       to: "/" as const,
-      label: "Pife (Salão)",
+      label: "Pife",
       icon: LayoutGrid,
       match: (p: string) => p === "/" || p.startsWith("/sala/"),
     },

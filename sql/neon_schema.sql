@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS public.game_states (
   round_number integer NOT NULL DEFAULT 1,
   round_winner_id uuid,
   last_discard_by uuid,
+  first_turn_extra_draw boolean NOT NULL DEFAULT false,
+  last_drawn_card integer,
   winner_id uuid,
   updated_at timestamptz NOT NULL DEFAULT now(),
   revealed jsonb NOT NULL DEFAULT '[]'
@@ -73,6 +75,12 @@ CREATE TABLE IF NOT EXISTS public.game_states (
 
 ALTER TABLE public.game_states
   ADD COLUMN IF NOT EXISTS last_discard_by uuid;
+
+ALTER TABLE public.game_states
+  ADD COLUMN IF NOT EXISTS first_turn_extra_draw boolean NOT NULL DEFAULT false;
+
+ALTER TABLE public.game_states
+  ADD COLUMN IF NOT EXISTS last_drawn_card integer;
 
 CREATE INDEX IF NOT EXISTS lobby_members_user_idx ON public.lobby_members(user_id, lobby_id);
 CREATE INDEX IF NOT EXISTS lobbies_host_idx ON public.lobbies(host_id);
@@ -278,7 +286,7 @@ BEGIN
   IF g.lobby_id IS NULL OR g.phase = 'round_end' OR g.turn_id IS NULL THEN
     RETURN false;
   END IF;
-  IF g.updated_at > now() - interval '30 seconds' THEN
+  IF g.updated_at > now() - interval '20 seconds' THEN
     RETURN false;
   END IF;
 
@@ -363,6 +371,8 @@ BEGIN
     last_discard_by = CASE WHEN card IS NOT NULL THEN g.turn_id ELSE last_discard_by END,
     turn_id = next_uid,
     phase = 'draw',
+    first_turn_extra_draw = false,
+    last_drawn_card = NULL,
     updated_at = now()
   WHERE lobby_id = p_room;
 
@@ -548,12 +558,12 @@ BEGIN
       END IF;
     END IF;
 
-    -- Automatically execute AFK turn timeout on the server once 30s have elapsed (unless waiting alone for opponent's 10s return)
+    -- Automatically execute AFK turn timeout on the server once 20s have elapsed (unless waiting alone for opponent's 10s return)
     IF l.status = 'playing'
       AND NOT (present_match_cnt = 1 AND in_grace_cnt > 0)
       AND g.phase <> 'round_end'
       AND g.turn_id IS NOT NULL
-      AND g.updated_at <= now() - interval '30 seconds'
+      AND g.updated_at <= now() - interval '20 seconds'
     THEN
       PERFORM public.pife_apply_turn_timeout(p_room);
     END IF;
@@ -715,13 +725,15 @@ BEGIN
 
   UPDATE public.game_states
   SET
-    deck = d[2:cardinality(d)],
-    discard = ARRAY[d[1]],
+    deck = d,
+    discard = '{}',
     turn_id = starter,
     phase = 'draw',
     round_number = p_round_number,
     round_winner_id = NULL,
     last_discard_by = NULL,
+    first_turn_extra_draw = true,
+    last_drawn_card = NULL,
     revealed = '[]'::jsonb,
     updated_at = now()
   WHERE lobby_id = p_room;
@@ -854,7 +866,7 @@ BEGIN
           SET player_count = new_count, empty_since = NULL, revision = revision + 1
           WHERE id = v_room;
 
-          IF l.status = 'playing' AND g.lobby_id IS NOT NULL AND g.updated_at <= now() - interval '25 seconds' THEN
+          IF l.status = 'playing' AND g.lobby_id IS NOT NULL AND g.updated_at <= now() - interval '15 seconds' THEN
             UPDATE public.game_states
             SET updated_at = now()
             WHERE lobby_id = v_room;
@@ -1232,9 +1244,16 @@ BEGIN
       IF cardinality(g.discard) = 0 THEN
         RAISE EXCEPTION 'A lixeira está vazia.';
       END IF;
+      IF g.last_discard_by = p_player_id THEN
+        RAISE EXCEPTION 'Você não pode pegar a carta que acabou de descartar — puxe do monte.';
+      END IF;
       card := g.discard[cardinality(g.discard)];
       UPDATE public.game_states
-      SET discard = discard[1:cardinality(discard) - 1], last_discard_by = NULL
+      SET
+        discard = discard[1:cardinality(discard) - 1],
+        last_discard_by = NULL,
+        first_turn_extra_draw = false,
+        last_drawn_card = NULL
       WHERE lobby_id = v_room;
     ELSE
       IF cardinality(g.deck) = 0 THEN
@@ -1257,7 +1276,10 @@ BEGIN
     SET hand = array_append(hand, card)
     WHERE lobby_id = v_room AND user_id = p_player_id;
     UPDATE public.game_states
-    SET phase = 'discard', updated_at = now()
+    SET
+      phase = 'discard',
+      last_drawn_card = CASE WHEN v_action = 'draw' AND first_turn_extra_draw THEN card ELSE NULL END,
+      updated_at = now()
     WHERE lobby_id = v_room;
   ELSIF v_action = 'win' THEN
     card := (p_payload->>'card')::int;
@@ -1367,25 +1389,41 @@ BEGIN
     SET hand = h, hand_motion = NULL
     WHERE lobby_id = v_room AND user_id = p_player_id;
 
-    SELECT user_id INTO next_uid
-    FROM public.lobby_members
-    WHERE lobby_id = v_room
-      AND NOT abandoned
-      AND NOT eliminated
-      AND NOT waiting_next_match
-      AND NOT waiting_next_round
-      AND user_id <> p_player_id
-    ORDER BY (seat - p.seat + l.capacity) % l.capacity
-    LIMIT 1;
+    IF g.first_turn_extra_draw AND g.last_drawn_card IS NOT NULL AND card = g.last_drawn_card THEN
+      -- First player returned the exact same card drawn from the deck -> earns 2nd draw from the deck!
+      UPDATE public.game_states
+      SET
+        discard = array_append(discard, card),
+        last_discard_by = p_player_id,
+        phase = 'draw',
+        turn_id = p_player_id,
+        first_turn_extra_draw = false,
+        last_drawn_card = NULL,
+        updated_at = now()
+      WHERE lobby_id = v_room;
+    ELSE
+      SELECT user_id INTO next_uid
+      FROM public.lobby_members
+      WHERE lobby_id = v_room
+        AND NOT abandoned
+        AND NOT eliminated
+        AND NOT waiting_next_match
+        AND NOT waiting_next_round
+        AND user_id <> p_player_id
+      ORDER BY (seat - p.seat + l.capacity) % l.capacity
+      LIMIT 1;
 
-    UPDATE public.game_states
-    SET
-      discard = array_append(discard, card),
-      last_discard_by = p_player_id,
-      phase = 'draw',
-      turn_id = next_uid,
-      updated_at = now()
-    WHERE lobby_id = v_room;
+      UPDATE public.game_states
+      SET
+        discard = array_append(discard, card),
+        last_discard_by = p_player_id,
+        phase = 'draw',
+        turn_id = next_uid,
+        first_turn_extra_draw = false,
+        last_drawn_card = NULL,
+        updated_at = now()
+      WHERE lobby_id = v_room;
+    END IF;
   ELSE
     RAISE EXCEPTION 'Ação inválida.';
   END IF;
@@ -1435,7 +1473,7 @@ BEGIN
     UPDATE public.game_states
     SET updated_at = now()
     WHERE lobby_id = p_room
-      AND updated_at <= now() - interval '25 seconds';
+      AND updated_at <= now() - interval '15 seconds';
   ELSIF m.last_seen_at < now() - interval '5 seconds' THEN
     UPDATE public.lobby_members
     SET last_seen_at = now()
@@ -1458,6 +1496,8 @@ BEGIN
     'round_number', g.round_number,
     'round_winner_id', g.round_winner_id,
     'last_discard_by', g.last_discard_by,
+    'first_turn_extra_draw', g.first_turn_extra_draw,
+    'last_drawn_card', CASE WHEN g.turn_id = p_player_id THEN g.last_drawn_card ELSE NULL END,
     'winner_id', g.winner_id,
     'revealed', g.revealed,
     'updated_at', g.updated_at,

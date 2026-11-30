@@ -963,14 +963,14 @@ BEGIN
     AND last_seen_at <= now() - interval '20 seconds';
 
   IF pl.status = 'playing' AND g.lobby_id IS NOT NULL THEN
-    -- Auto-fold or auto-check when active player timed out (>30s) or left >10s ago
+    -- Auto-fold or auto-check when active player timed out (>20s) or left >10s ago
     IF g.phase IN ('preflop', 'flop', 'turn', 'river') AND g.turn_id IS NOT NULL THEN
       SELECT * INTO actor
       FROM public.poker_members
       WHERE lobby_id = p_room AND user_id = g.turn_id;
 
       IF actor.user_id IS NOT NULL AND (
-        g.updated_at <= now() - interval '30 seconds'
+        g.updated_at <= now() - interval '20 seconds'
         OR (actor.left_at IS NOT NULL AND actor.left_at <= now() - interval '10 seconds')
       ) THEN
         to_call := GREATEST(0, g.current_bet - actor.round_bet);
