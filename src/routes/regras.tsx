@@ -7,11 +7,11 @@ import { Button } from "@/components/ui/button";
 export const Route = createFileRoute("/regras")({
   head: () => ({
     meta: [
-      { title: "Regras — Pife & Poker Texas Hold'em" },
+      { title: "Regras — Pife & Poker" },
       {
         name: "description",
         content:
-          "Aprenda as regras de Pife e de Poker Texas Hold'em: combinações, blinds, side pots, showdown e ranking completo das mãos.",
+          "Aprenda as regras de Pife e de Poker: combinações, blinds, side pots, showdown e ranking completo das mãos.",
       },
     ],
   }),
@@ -45,7 +45,7 @@ function Rules() {
   return (
     <AppShell title="Como jogar">
       <span className="eyebrow">BOAS CARTAS COMEÇAM AQUI</span>
-      <h1 className="page-title">Regras do Clube: Pife e Poker Hold&apos;em.</h1>
+      <h1 className="page-title">Regras do Clube: Pife e Poker.</h1>
 
       <div className="segment max-w-sm mt-6">
         <Button
@@ -60,7 +60,7 @@ function Rules() {
           onClick={() => setGameTab("poker")}
           className={`flex-1 ${gameTab === "poker" ? "selected" : ""}`}
         >
-          Poker Texas Hold&apos;em
+          Poker
         </Button>
       </div>
 

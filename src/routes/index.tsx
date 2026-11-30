@@ -18,7 +18,6 @@ import {
   UserRound,
   Check,
   Clock,
-  BarChart3,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -350,7 +349,7 @@ function Index() {
             <Link to="/poker">
               <Button variant="outline" className="h-10 gap-2">
                 <Spade size={15} />
-                Jogar Poker Hold&apos;em
+                Jogar Poker
                 <ArrowRight size={14} />
               </Button>
             </Link>
@@ -405,22 +404,16 @@ function Index() {
               </div>
               <span className="room-count">{pokerRooms.length} mesas abertas</span>
             </div>
-            <h3>Poker (Texas Hold&apos;em)</h3>
+            <h3>Poker</h3>
             <p>
-              Baralho de 52 cartas · Dealer, Small/Big Blind, All-in com Side Pots, Showdown e
-              histórico exclusivo.
+              Baralho de 52 cartas · Dealer, Small/Big Blind, All-in com potes secundários e
+              Showdown.
             </p>
             <div className="flex flex-wrap gap-2 mt-4">
               <Link to="/poker">
                 <Button size="sm" className="gap-1.5">
                   Entrar no Poker
                   <ArrowRight size={14} />
-                </Button>
-              </Link>
-              <Link to="/poker/historico">
-                <Button size="sm" variant="outline" className="gap-1.5">
-                  <BarChart3 size={14} />
-                  Histórico Poker
                 </Button>
               </Link>
             </div>

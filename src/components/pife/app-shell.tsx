@@ -9,7 +9,6 @@ import {
   Pencil,
   Download,
   Spade,
-  BarChart3,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NameDialog } from "./name-dialog";
@@ -37,15 +36,9 @@ export function AppShell({
     },
     {
       to: "/poker" as const,
-      label: "Poker Hold'em",
+      label: "Poker",
       icon: Spade,
       match: (p: string) => p === "/poker" || p === "/poker/" || p.startsWith("/poker/sala/"),
-    },
-    {
-      to: "/poker/historico" as const,
-      label: "Histórico Poker",
-      icon: BarChart3,
-      match: (p: string) => p === "/poker/historico",
     },
     {
       to: "/regras" as const,
@@ -62,7 +55,7 @@ export function AppShell({
           <span className="brand-symbol">♠</span>
           <span>
             Pife<span className="font-normal"> Club</span>
-            <small>PIFE &amp; POKER TEXAS HOLD&apos;EM</small>
+            <small>PIFE &amp; POKER ONLINE</small>
           </span>
         </Link>
         <nav className="sidebar-nav">

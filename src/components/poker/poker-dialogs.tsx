@@ -98,7 +98,7 @@ export function PokerLobbyDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
-            {mode === "invite" ? "Entrar em mesa privada" : "Nova mesa de Texas Hold'em"}
+            {mode === "invite" ? "Entrar em mesa privada" : "Nova mesa de Poker"}
           </DialogTitle>
           <DialogDescription>
             {mode === "invite"
@@ -126,7 +126,7 @@ export function PokerLobbyDialog({
                   name="name"
                   minLength={3}
                   maxLength={50}
-                  placeholder="Mesa Texas dos Amigos"
+                  placeholder="Mesa dos Amigos"
                   required
                 />
               </label>

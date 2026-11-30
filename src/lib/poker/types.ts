@@ -97,37 +97,6 @@ export type PokerRoom = {
   players: PokerPlayer[];
 };
 
-export type PokerHistoryEntry = {
-  id: string;
-  lobby_id: string | null;
-  lobby_name: string;
-  hand_number: number;
-  won: boolean;
-  amount_won: number;
-  net_chips: number;
-  pot_total: number;
-  hand_category: number | null;
-  hand_name: string | null;
-  hole_cards: number[];
-  community_cards: number[];
-  created_at: string;
-};
-
-export type PokerComboStat = {
-  hand_name: string;
-  wins: number;
-};
-
-export type PokerStatsSummary = {
-  total_hands: number;
-  hands_won: number;
-  hands_lost: number;
-  biggest_pot_won: number;
-  total_chips_accumulated: number;
-  top_combinations: PokerComboStat[];
-  recent_hands: PokerHistoryEntry[];
-};
-
 export const POKER_MIN_CAPACITY = 2;
 export const POKER_MAX_CAPACITY = 6;
 export const POKER_CAPACITIES = [2, 3, 4, 5, 6] as const;

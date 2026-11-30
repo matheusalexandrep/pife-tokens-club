@@ -12,7 +12,6 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as RegrasRouteImport } from './routes/regras'
 import { Route as PokerIndexRouteImport } from './routes/poker.index'
-import { Route as PokerHistoricoRouteImport } from './routes/poker.historico'
 import { Route as SalaRoomIdRouteImport } from './routes/sala.$roomId'
 import { Route as PokerSalaRoomIdRouteImport } from './routes/poker.sala.$roomId'
 
@@ -31,11 +30,6 @@ const PokerIndexRoute = PokerIndexRouteImport.update({
   path: '/poker/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const PokerHistoricoRoute = PokerHistoricoRouteImport.update({
-  id: '/poker/historico',
-  path: '/poker/historico',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const SalaRoomIdRoute = SalaRoomIdRouteImport.update({
   id: '/sala/$roomId',
   path: '/sala/$roomId',
@@ -50,7 +44,6 @@ const PokerSalaRoomIdRoute = PokerSalaRoomIdRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/regras': typeof RegrasRoute
-  '/poker/historico': typeof PokerHistoricoRoute
   '/sala/$roomId': typeof SalaRoomIdRoute
   '/poker/': typeof PokerIndexRoute
   '/poker/sala/$roomId': typeof PokerSalaRoomIdRoute
@@ -58,7 +51,6 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/regras': typeof RegrasRoute
-  '/poker/historico': typeof PokerHistoricoRoute
   '/sala/$roomId': typeof SalaRoomIdRoute
   '/poker': typeof PokerIndexRoute
   '/poker/sala/$roomId': typeof PokerSalaRoomIdRoute
@@ -67,7 +59,6 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/regras': typeof RegrasRoute
-  '/poker/historico': typeof PokerHistoricoRoute
   '/sala/$roomId': typeof SalaRoomIdRoute
   '/poker/': typeof PokerIndexRoute
   '/poker/sala/$roomId': typeof PokerSalaRoomIdRoute
@@ -75,25 +66,13 @@ export interface FileRoutesById {
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    | '/'
-    | '/regras'
-    | '/poker/historico'
-    | '/sala/$roomId'
-    | '/poker/'
-    | '/poker/sala/$roomId'
+    '/' | '/regras' | '/sala/$roomId' | '/poker/' | '/poker/sala/$roomId'
   fileRoutesByTo: FileRoutesByTo
-  to:
-    | '/'
-    | '/regras'
-    | '/poker/historico'
-    | '/sala/$roomId'
-    | '/poker'
-    | '/poker/sala/$roomId'
+  to: '/' | '/regras' | '/sala/$roomId' | '/poker' | '/poker/sala/$roomId'
   id:
     | '__root__'
     | '/'
     | '/regras'
-    | '/poker/historico'
     | '/sala/$roomId'
     | '/poker/'
     | '/poker/sala/$roomId'
@@ -102,7 +81,6 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   RegrasRoute: typeof RegrasRoute
-  PokerHistoricoRoute: typeof PokerHistoricoRoute
   SalaRoomIdRoute: typeof SalaRoomIdRoute
   PokerIndexRoute: typeof PokerIndexRoute
   PokerSalaRoomIdRoute: typeof PokerSalaRoomIdRoute
@@ -131,13 +109,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PokerIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/poker/historico': {
-      id: '/poker/historico'
-      path: '/poker/historico'
-      fullPath: '/poker/historico'
-      preLoaderRoute: typeof PokerHistoricoRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/sala/$roomId': {
       id: '/sala/$roomId'
       path: '/sala/$roomId'
@@ -158,7 +129,6 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   RegrasRoute: RegrasRoute,
-  PokerHistoricoRoute: PokerHistoricoRoute,
   SalaRoomIdRoute: SalaRoomIdRoute,
   PokerIndexRoute: PokerIndexRoute,
   PokerSalaRoomIdRoute: PokerSalaRoomIdRoute,

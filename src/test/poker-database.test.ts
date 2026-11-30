@@ -13,7 +13,7 @@ const makePlayer = (name: string): TestPlayer => ({
   name,
 });
 
-describe.skipIf(!hasDb)("Poker Texas Hold'em PostgreSQL backend (Neon)", () => {
+describe.skipIf(!hasDb)("Poker PostgreSQL backend (Neon)", () => {
   const sql = hasDb ? getNeonSql() : (null as never);
   const createdPokerLobbies: string[] = [];
   const createdPifeLobbies: string[] = [];

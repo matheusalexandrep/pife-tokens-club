@@ -46,7 +46,7 @@ const sql = postgres(databaseUrl, { max: 1, ssl: "require" });
 try {
   await sql.file(pifeSchemaPath);
   await sql.file(pokerSchemaPath);
-  console.log("Schemas do Pife Club e Poker Hold'em aplicados com sucesso no banco Neon!");
+  console.log("Schemas do Pife Club e Poker aplicados com sucesso no banco Neon!");
 } finally {
   await sql.end();
 }

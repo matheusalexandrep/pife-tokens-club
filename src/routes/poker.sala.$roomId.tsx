@@ -57,7 +57,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { pokerAction, pokerRoomState } from "@/lib/poker/poker.functions";
-import { recordLocalPokerHand } from "@/lib/poker/local-history";
 import {
   buildOrderedPokerSeats,
   formatPokerActionLabel,
@@ -81,7 +80,7 @@ export const Route = createFileRoute("/poker/sala/$roomId")({
       { title: "Mesa de Poker — Pife Club" },
       {
         name: "description",
-        content: "Partida de Poker Texas Hold'em em tempo real com fichas virtuais.",
+        content: "Partida de Poker em tempo real com fichas virtuais.",
       },
     ],
   }),
@@ -277,7 +276,6 @@ function PokerRoomPage() {
     const key = `${room.hand_number}:${room.hand_ended_at ?? ""}`;
     if (key === lastShowdownKeyRef.current) return;
     lastShowdownKeyRef.current = key;
-    recordLocalPokerHand(player.id, room);
     const iWon = room.showdown_result.winners.some((w) => w.user_id === player.id);
     if (iWon && soundOn) {
       playShowdownWinSound();
@@ -503,7 +501,7 @@ function PokerRoomPage() {
                 </span>
               </div>
               <p className="text-xs text-muted-foreground mt-1">
-                Texas Hold&apos;em · Blinds {tokenFormat(room.lobby.small_blind)}/
+                Poker · Blinds {tokenFormat(room.lobby.small_blind)}/
                 {tokenFormat(room.lobby.big_blind)} · Fichas iniciais:{" "}
                 {tokenFormat(room.lobby.starting_chips)} · {presentCount}/{room.lobby.capacity}{" "}
                 jogadores

@@ -17,7 +17,6 @@ import {
   Lock,
   UserRound,
   Check,
-  BarChart3,
   ArrowLeft,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -41,11 +40,11 @@ const pokerLobbiesQuery = queryOptions({
 export const Route = createFileRoute("/poker/")({
   head: () => ({
     meta: [
-      { title: "Poker Texas Hold'em — Pife Club" },
+      { title: "Poker — Pife Club" },
       {
         name: "description",
         content:
-          "Jogue Poker Texas Hold'em multiplayer em tempo real com fichas virtuais, blinds configuráveis e potes secundários.",
+          "Jogue Poker multiplayer em tempo real com fichas virtuais, blinds configuráveis e potes secundários.",
       },
     ],
   }),
@@ -123,7 +122,7 @@ function PokerLobbyPage() {
     }
     setName(clean);
     setNameInput("");
-    toast.success(`Pronto para o Texas Hold'em, ${clean}!`);
+    toast.success(`Pronto para o Poker, ${clean}!`);
   }
 
   function handleNameSaved(savedName: string) {
@@ -138,7 +137,7 @@ function PokerLobbyPage() {
   }
 
   return (
-    <AppShell title="Poker Texas Hold'em">
+    <AppShell title="Poker">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <Link
           to="/"
@@ -147,24 +146,18 @@ function PokerLobbyPage() {
           <ArrowLeft size={14} />
           Voltar à seleção de jogos
         </Link>
-        <Link to="/poker/historico">
-          <Button variant="outline" size="sm" className="gap-2">
-            <BarChart3 size={14} />
-            Histórico e estatísticas
-          </Button>
-        </Link>
       </div>
 
       <section className="hero-band poker-hero-band">
         <img
           className="hero-image"
           src="/pife-table.jpg"
-          alt="Mesa de Poker Texas Hold'em com cartas e fichas virtuais"
+          alt="Mesa de Poker com cartas e fichas virtuais"
         />
         <div className="hero-copy">
-          <span className="eyebrow">TEXAS HOLD&apos;EM MULTIPLAYER</span>
+          <span className="eyebrow">POKER MULTIPLAYER</span>
           <h1>
-            Poker Hold&apos;em.
+            Poker.
             <br />
             Aposte suas fichas.
           </h1>
@@ -230,12 +223,10 @@ function PokerLobbyPage() {
             </div>
             <p>Escolha uma mesa pública ou entre por código de convite.</p>
           </div>
-          <Link to="/poker/historico">
-            <Button variant="outline" className="h-10 gap-2">
-              <BarChart3 size={15} />
-              Meu histórico
-            </Button>
-          </Link>
+          <Button variant="outline" className="h-10 gap-2" onClick={() => openDialog("invite")}>
+            <KeyRound size={15} />
+            Tenho um convite
+          </Button>
         </div>
 
         <div className="filters">
@@ -293,7 +284,7 @@ function PokerLobbyPage() {
                   </div>
                   <h3>{r.name}</h3>
                   <p className="room-description">
-                    Texas Hold&apos;em
+                    Poker clássico
                     <span className="mx-2">·</span>
                     {freeSeats === 0
                       ? "Mesa lotada"
@@ -351,7 +342,7 @@ function PokerLobbyPage() {
           <div className="empty-state">
             <Search size={28} />
             <h3 className="text-foreground mb-2">Nenhuma mesa de Poker ativa agora</h3>
-            <p>Crie a primeira mesa de Texas Hold&apos;em ou entre com um código de convite!</p>
+            <p>Crie a primeira mesa de Poker ou entre com um código de convite!</p>
             <div className="flex flex-wrap items-center justify-center gap-3 mt-5">
               <Button onClick={() => openDialog("create")}>
                 <Plus size={15} />
@@ -371,7 +362,7 @@ function PokerLobbyPage() {
           <ShieldCheck size={13} />
           Fichas exclusivamente virtuais e gratuitas — apenas diversão e estratégia.
         </span>
-        <span>Baralho de 52 cartas · Texas Hold&apos;em oficial</span>
+        <span>Baralho de 52 cartas · Poker oficial</span>
       </footer>
 
       <NameDialog

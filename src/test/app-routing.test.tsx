@@ -10,7 +10,7 @@ describe("App routing", () => {
   const createTestRouter = () =>
     createRouter({ routeTree, context: { queryClient: new QueryClient() } });
 
-  it("matches /, /regras, /sala/$roomId, /poker, /poker/historico, and /poker/sala/$roomId", () => {
+  it("matches /, /regras, /sala/$roomId, /poker, and /poker/sala/$roomId", () => {
     const router = createTestRouter();
 
     expect(router.matchRoutes("/").at(-1)?.routeId).not.toBe(rootRouteId);
@@ -19,7 +19,6 @@ describe("App routing", () => {
       router.matchRoutes("/sala/00000000-0000-0000-0000-000000000000").at(-1)?.routeId,
     ).not.toBe(rootRouteId);
     expect(router.matchRoutes("/poker").at(-1)?.routeId).not.toBe(rootRouteId);
-    expect(router.matchRoutes("/poker/historico").at(-1)?.routeId).not.toBe(rootRouteId);
     expect(
       router.matchRoutes("/poker/sala/00000000-0000-0000-0000-000000000000").at(-1)?.routeId,
     ).not.toBe(rootRouteId);
@@ -30,6 +29,7 @@ describe("App routing", () => {
 
     expect(router.matchRoutes("/ranking").at(-1)?.routeId).toBe(rootRouteId);
     expect(router.matchRoutes("/historico").at(-1)?.routeId).toBe(rootRouteId);
+    expect(router.matchRoutes("/poker/historico").at(-1)?.routeId).toBe(rootRouteId);
     expect(router.matchRoutes("/reset-password").at(-1)?.routeId).toBe(rootRouteId);
   });
 });

@@ -1,4 +1,4 @@
--- Schema completo do Poker Texas Hold'em (Neon PostgreSQL)
+-- Schema completo do Poker (Neon PostgreSQL)
 -- Integrado à mesma base de dados do Pife Club, com tabelas e rotinas totalmente isoladas.
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;

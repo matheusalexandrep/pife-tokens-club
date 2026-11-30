@@ -11,8 +11,8 @@ import { validatePokerLobbyConfig } from "@/lib/poker/types";
 // Helper to create card id 0..51: suit 0=♣, 1=♦, 2=♥, 3=♠; rank 1=A, 2..10, 11=J, 12=Q, 13=K
 const card = (suit: 0 | 1 | 2 | 3, value: number) => suit * 13 + (value - 1);
 
-describe("Poker Texas Hold'em hand evaluator (10 rankings & kickers)", () => {
-  it("identifies all 10 official Texas Hold'em hand categories in strict strength order", () => {
+describe("Poker hand evaluator (10 rankings & kickers)", () => {
+  it("identifies all 10 official Poker hand categories in strict strength order", () => {
     const royalFlush = evaluateFiveCardHand([
       card(3, 1),
       card(3, 13),
