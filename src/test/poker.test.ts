@@ -1,0 +1,208 @@
+import { describe, expect, it } from "vitest";
+import {
+  calculateSidePots,
+  computeAvailablePokerActions,
+  evaluateBestPokerHand,
+  evaluateFiveCardHand,
+  splitPotWithOddChips,
+} from "@/lib/poker/engine";
+import { validatePokerLobbyConfig } from "@/lib/poker/types";
+
+// Helper to create card id 0..51: suit 0=♣, 1=♦, 2=♥, 3=♠; rank 1=A, 2..10, 11=J, 12=Q, 13=K
+const card = (suit: 0 | 1 | 2 | 3, value: number) => suit * 13 + (value - 1);
+
+describe("Poker Texas Hold'em hand evaluator (10 rankings & kickers)", () => {
+  it("identifies all 10 official Texas Hold'em hand categories in strict strength order", () => {
+    const royalFlush = evaluateFiveCardHand([
+      card(3, 1),
+      card(3, 13),
+      card(3, 12),
+      card(3, 11),
+      card(3, 10),
+    ]);
+    const straightFlush = evaluateFiveCardHand([
+      card(2, 9),
+      card(2, 8),
+      card(2, 7),
+      card(2, 6),
+      card(2, 5),
+    ]);
+    const fourOfAKind = evaluateFiveCardHand([
+      card(0, 13),
+      card(1, 13),
+      card(2, 13),
+      card(3, 13),
+      card(0, 2),
+    ]);
+    const fullHouse = evaluateFiveCardHand([
+      card(0, 12),
+      card(1, 12),
+      card(2, 12),
+      card(0, 4),
+      card(3, 4),
+    ]);
+    const flush = evaluateFiveCardHand([
+      card(1, 1),
+      card(1, 11),
+      card(1, 8),
+      card(1, 5),
+      card(1, 2),
+    ]);
+    const straight = evaluateFiveCardHand([
+      card(0, 10),
+      card(1, 9),
+      card(2, 8),
+      card(3, 7),
+      card(0, 6),
+    ]);
+    const wheelStraight = evaluateFiveCardHand([
+      card(0, 1),
+      card(1, 2),
+      card(2, 3),
+      card(3, 4),
+      card(0, 5),
+    ]);
+    const threeOfAKind = evaluateFiveCardHand([
+      card(0, 8),
+      card(1, 8),
+      card(2, 8),
+      card(3, 13),
+      card(0, 3),
+    ]);
+    const twoPair = evaluateFiveCardHand([
+      card(0, 11),
+      card(1, 11),
+      card(2, 6),
+      card(3, 6),
+      card(0, 1),
+    ]);
+    const onePair = evaluateFiveCardHand([
+      card(0, 9),
+      card(1, 9),
+      card(2, 1),
+      card(3, 7),
+      card(0, 4),
+    ]);
+    const highCard = evaluateFiveCardHand([
+      card(0, 1),
+      card(1, 12),
+      card(2, 9),
+      card(3, 6),
+      card(0, 2),
+    ]);
+
+    expect(royalFlush.name).toBe("Royal Flush");
+    expect(straightFlush.name).toBe("Straight Flush");
+    expect(fourOfAKind.name).toBe("Quadra");
+    expect(fullHouse.name).toBe("Full House");
+    expect(flush.name).toBe("Flush");
+    expect(straight.name).toBe("Sequência");
+    expect(wheelStraight.name).toBe("Sequência");
+    expect(threeOfAKind.name).toBe("Trinca");
+    expect(twoPair.name).toBe("Dois Pares");
+    expect(onePair.name).toBe("Um Par");
+    expect(highCard.name).toBe("Carta Alta");
+
+    const ordered = [
+      royalFlush,
+      straightFlush,
+      fourOfAKind,
+      fullHouse,
+      flush,
+      straight,
+      wheelStraight,
+      threeOfAKind,
+      twoPair,
+      onePair,
+      highCard,
+    ];
+    for (let i = 0; i < ordered.length - 1; i++) {
+      expect(ordered[i]!.score).toBeGreaterThan(ordered[i + 1]!.score);
+    }
+  });
+
+  it("compares kickers accurately and treats identical ranks of different suits as exact ties", () => {
+    const pairAcesKingKicker = evaluateBestPokerHand([
+      card(0, 1),
+      card(1, 13),
+      card(2, 1),
+      card(3, 9),
+      card(0, 6),
+      card(1, 4),
+      card(2, 2),
+    ])!;
+    const pairAcesQueenKicker = evaluateBestPokerHand([
+      card(3, 1),
+      card(0, 12),
+      card(2, 1),
+      card(3, 9),
+      card(0, 6),
+      card(1, 4),
+      card(2, 2),
+    ])!;
+    expect(pairAcesKingKicker.score).toBeGreaterThan(pairAcesQueenKicker.score);
+
+    // Same board plays all 5 community cards -> exact tie regardless of hole suits
+    const board = [card(0, 10), card(1, 11), card(2, 12), card(3, 13), card(0, 1)];
+    const p1 = evaluateBestPokerHand([card(0, 2), card(1, 3), ...board])!;
+    const p2 = evaluateBestPokerHand([card(2, 4), card(3, 5), ...board])!;
+    expect(p1.name).toBe("Sequência");
+    expect(p1.score).toBe(p2.score);
+  });
+});
+
+describe("Poker side pots, odd-chip splits, and betting controls", () => {
+  it("builds main pot + side pots and refunds strictly uncalled excess bets", () => {
+    // Player A all-in 100, Player B all-in 300, Player C bets 500 (200 uncalled)
+    const { pots, refunds } = calculateSidePots([
+      { user_id: "A", hand_bet: 100, folded: false, seat: 0 },
+      { user_id: "B", hand_bet: 300, folded: false, seat: 1 },
+      { user_id: "C", hand_bet: 500, folded: false, seat: 2 },
+    ]);
+
+    expect(refunds).toEqual({ C: 200 });
+    expect(pots).toEqual([
+      { amount: 300, eligible: ["A", "B", "C"] },
+      { amount: 400, eligible: ["B", "C"] },
+    ]);
+  });
+
+  it("distributes odd chips deterministically clockwise from the first winner left of dealer", () => {
+    const seats = { A: 0, B: 1, C: 2 };
+    // Dealer at seat 0 -> seat 1 (B) is first left of dealer, so B gets the extra 1 chip
+    const payouts = splitPotWithOddChips(101, ["A", "B"], seats, 0, 6);
+    expect(payouts).toEqual({ B: 51, A: 50 });
+  });
+
+  it("validates poker lobby config and available turn actions", () => {
+    expect(validatePokerLobbyConfig(1000, 10, 20)).toBeNull();
+    expect(validatePokerLobbyConfig(1000, 10, 15)).not.toBeNull();
+    expect(validatePokerLobbyConfig(50, 10, 20)).not.toBeNull();
+
+    const checkTurn = computeAvailablePokerActions({
+      isMyTurn: true,
+      chips: 500,
+      roundBet: 20,
+      currentBet: 20,
+      minRaise: 20,
+      bigBlind: 20,
+    });
+    expect(checkTurn.canCheck).toBe(true);
+    expect(checkTurn.canCall).toBe(false);
+    expect(checkTurn.canBetOrRaise).toBe(true);
+    expect(checkTurn.minTargetBet).toBe(40);
+
+    const callTurn = computeAvailablePokerActions({
+      isMyTurn: true,
+      chips: 500,
+      roundBet: 10,
+      currentBet: 40,
+      minRaise: 20,
+      bigBlind: 20,
+    });
+    expect(callTurn.canCheck).toBe(false);
+    expect(callTurn.canCall).toBe(true);
+    expect(callTurn.callAmount).toBe(30);
+    expect(callTurn.minTargetBet).toBe(60);
+  });
+});

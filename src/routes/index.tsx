@@ -1,5 +1,5 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { queryOptions, useSuspenseQuery, useQueryClient } from "@tanstack/react-query";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { queryOptions, useQuery, useSuspenseQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
@@ -18,6 +18,7 @@ import {
   UserRound,
   Check,
   Clock,
+  BarChart3,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,6 +28,7 @@ import { NameDialog } from "@/components/pife/name-dialog";
 import { LobbyDialog } from "@/components/pife/lobby-dialogs";
 import { useLobbyUpdates } from "@/components/pife/realtime";
 import { publicLobbies, gameAction } from "@/lib/pife/game.functions";
+import { publicPokerLobbies } from "@/lib/poker/poker.functions";
 import {
   isLobbyVisible,
   LEAVE_RETURN_GRACE_SECONDS,
@@ -71,6 +73,11 @@ type PendingAction = { type: "create" | "invite" } | { type: "join"; roomId: str
 function Index() {
   useLobbyUpdates();
   const { data: publicRooms } = useSuspenseQuery(lobbiesQuery);
+  const { data: pokerRooms = [] } = useQuery({
+    queryKey: ["poker-lobbies"],
+    queryFn: () => publicPokerLobbies(),
+    staleTime: 10000,
+  });
   const { player, hasName, setName } = usePlayer();
   const [nameInput, setNameInput] = useState("");
   const [nameDialogOpen, setNameDialogOpen] = useState(false);
@@ -338,16 +345,90 @@ function Index() {
           <div className="flex flex-wrap gap-2">
             <Button onClick={() => openLobbyDialog("create")} className="h-10">
               <Plus size={16} />
-              Criar minha sala
+              Criar sala de Pife
             </Button>
+            <Link to="/poker">
+              <Button variant="outline" className="h-10 gap-2">
+                <Spade size={15} />
+                Jogar Poker Hold&apos;em
+                <ArrowRight size={14} />
+              </Button>
+            </Link>
           </div>
           <div className="hero-meta">
             <ShieldCheck size={13} />
-            Sem login · Tokens definidos por partida.
+            Mesma conta para Pife e Poker · Fichas 100% virtuais.
           </div>
         </div>
       </section>
-      <section>
+
+      <section className="mb-8" aria-label="Escolha a modalidade de jogo">
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div>
+            <span className="eyebrow">MODALIDADES DISPONÍVEIS</span>
+            <h2 className="text-lg font-semibold text-foreground">Escolha seu jogo</h2>
+          </div>
+        </div>
+        <div className="game-mode-grid">
+          <div className="game-mode-card is-active">
+            <div className="flex items-start justify-between gap-3">
+              <div className="table-icon">
+                <Club size={22} />
+              </div>
+              <span className="room-count">{rooms.length} mesas abertas</span>
+            </div>
+            <h3>Pife (Pif Paf)</h3>
+            <p>
+              2 baralhos · Trincas e sequências · Bater com 9 ou 10 cartas · Tokens por partida.
+            </p>
+            <div className="flex flex-wrap gap-2 mt-4">
+              <Button size="sm" onClick={() => openLobbyDialog("create")}>
+                <Plus size={14} />
+                Criar mesa de Pife
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  document.getElementById("pife-mesas")?.scrollIntoView({ behavior: "smooth" })
+                }
+              >
+                Ver mesas abaixo
+              </Button>
+            </div>
+          </div>
+
+          <div className="game-mode-card is-poker">
+            <div className="flex items-start justify-between gap-3">
+              <div className="table-icon gold">
+                <Spade size={22} />
+              </div>
+              <span className="room-count">{pokerRooms.length} mesas abertas</span>
+            </div>
+            <h3>Poker (Texas Hold&apos;em)</h3>
+            <p>
+              Baralho de 52 cartas · Dealer, Small/Big Blind, All-in com Side Pots, Showdown e
+              histórico exclusivo.
+            </p>
+            <div className="flex flex-wrap gap-2 mt-4">
+              <Link to="/poker">
+                <Button size="sm" className="gap-1.5">
+                  Entrar no Poker
+                  <ArrowRight size={14} />
+                </Button>
+              </Link>
+              <Link to="/poker/historico">
+                <Button size="sm" variant="outline" className="gap-1.5">
+                  <BarChart3 size={14} />
+                  Histórico Poker
+                </Button>
+              </Link>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="pife-mesas">
         <div className="section-heading">
           <div>
             <div className="flex items-center gap-12">

@@ -338,3 +338,63 @@ export function playCardDiscardSound(subtle = false): void {
   thump.start(now + 0.012);
   thump.stop(now + 0.085);
 }
+
+/**
+ * Plays a crisp ceramic poker chip clink when betting, calling, or raising.
+ */
+export function playChipSound(heavy = false): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  if (ctx.state === "suspended") {
+    void ctx.resume().catch(() => {});
+  }
+  const now = ctx.currentTime + 0.004;
+  const hits = heavy ? [0, 0.042, 0.088] : [0, 0.036];
+
+  hits.forEach((delay, idx) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "triangle";
+    const startFreq = (heavy ? 2450 : 2800) + idx * 320;
+    osc.frequency.setValueAtTime(startFreq, now + delay);
+    osc.frequency.exponentialRampToValueAtTime(startFreq * 0.62, now + delay + 0.055);
+
+    gain.gain.setValueAtTime(0.0001, now + delay);
+    gain.gain.linearRampToValueAtTime(heavy ? 0.075 : 0.055, now + delay + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + delay + 0.065);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now + delay);
+    osc.stop(now + delay + 0.075);
+  });
+}
+
+/**
+ * Plays a warm celebratory triad when winning a poker pot at Showdown.
+ */
+export function playShowdownWinSound(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  if (ctx.state === "suspended") {
+    void ctx.resume().catch(() => {});
+  }
+  const now = ctx.currentTime + 0.01;
+  const notes = [523.25, 659.25, 783.99, 1046.5];
+  notes.forEach((freq, idx) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    const start = now + idx * 0.075;
+    osc.frequency.setValueAtTime(freq, start);
+
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.linearRampToValueAtTime(0.085, start + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.34);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.36);
+  });
+}

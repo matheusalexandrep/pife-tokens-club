@@ -39,12 +39,14 @@ if (!databaseUrl) {
   process.exit(1);
 }
 
-const schemaPath = path.resolve(process.cwd(), "sql", "neon_schema.sql");
+const pifeSchemaPath = path.resolve(process.cwd(), "sql", "neon_schema.sql");
+const pokerSchemaPath = path.resolve(process.cwd(), "sql", "poker_schema.sql");
 const sql = postgres(databaseUrl, { max: 1, ssl: "require" });
 
 try {
-  await sql.file(schemaPath);
-  console.log("Schema do Pife Club aplicado com sucesso no banco Neon!");
+  await sql.file(pifeSchemaPath);
+  await sql.file(pokerSchemaPath);
+  console.log("Schemas do Pife Club e Poker Hold'em aplicados com sucesso no banco Neon!");
 } finally {
   await sql.end();
 }

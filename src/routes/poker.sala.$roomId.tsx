@@ -1,0 +1,1090 @@
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+} from "react";
+import {
+  ArrowLeft,
+  BellRing,
+  Check,
+  Clock,
+  Coins,
+  Copy,
+  Flame,
+  Hand,
+  LogOut,
+  Play,
+  RotateCw,
+  ShieldAlert,
+  Sparkles,
+  Trophy,
+  UserRound,
+  Users,
+  Volume2,
+  VolumeX,
+  Wifi,
+  WifiOff,
+  Eye,
+} from "lucide-react";
+import { AppShell } from "@/components/pife/app-shell";
+import { usePlayer } from "@/components/pife/player-context";
+import { PlayingCard } from "@/components/pife/playing-card";
+import {
+  isSoundEnabled,
+  playCardDrawSound,
+  playChipSound,
+  playCountdownTick,
+  playMyTurnAlert,
+  playShowdownWinSound,
+  setSoundEnabled,
+  unlockTurnAudio,
+} from "@/components/pife/sound";
+import { usePokerUpdates } from "@/components/poker/realtime";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { pokerAction, pokerRoomState } from "@/lib/poker/poker.functions";
+import { recordLocalPokerHand } from "@/lib/poker/local-history";
+import {
+  buildOrderedPokerSeats,
+  formatPokerActionLabel,
+  POKER_NEXT_HAND_DELAY_SECONDS,
+  POKER_PHASE_LABELS,
+  POKER_TURN_TIMEOUT_SECONDS,
+  type PokerPlayer,
+} from "@/lib/poker/types";
+import { computeAvailablePokerActions, evaluateBestPokerHand } from "@/lib/poker/engine";
+import {
+  playerInitials,
+  tokenFormat,
+  TURN_CRITICAL_SECONDS,
+  TURN_WARNING_SECONDS,
+} from "@/lib/pife/types";
+import { toast } from "sonner";
+
+export const Route = createFileRoute("/poker/sala/$roomId")({
+  head: () => ({
+    meta: [
+      { title: "Mesa de Poker — Pife Club" },
+      {
+        name: "description",
+        content: "Partida de Poker Texas Hold'em em tempo real com fichas virtuais.",
+      },
+    ],
+  }),
+  component: PokerRoomPage,
+});
+
+function seatStatusMeta(
+  p: PokerPlayer,
+  isCurrentTurn: boolean,
+  isWinner: boolean,
+  status: string,
+): { label: string; tone: "winner" | "thinking" | "allin" | "fold" | "spectator" | "waiting" } {
+  if (isWinner) return { label: "Vencedor", tone: "winner" };
+  if (p.spectating) return { label: "Espectador", tone: "spectator" };
+  if (p.waiting_next_hand) return { label: "Próx. mão", tone: "waiting" };
+  if (p.folded) return { label: "Fold", tone: "fold" };
+  if (p.all_in) return { label: "All-in", tone: "allin" };
+  if (status === "playing" && isCurrentTurn) return { label: "Pensando", tone: "thinking" };
+  return { label: "Aguardando", tone: "waiting" };
+}
+
+function PokerRoomPage() {
+  const { roomId } = Route.useParams();
+  const { player, ready, hasName, setName } = usePlayer();
+  const connected = usePokerUpdates(roomId);
+  const query = useQueryClient();
+  const navigate = useNavigate();
+
+  const loadRoom = useServerFn(pokerRoomState);
+  const act = useServerFn(pokerAction);
+
+  const [nameInput, setNameInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [leaveOpen, setLeaveOpen] = useState(false);
+  const [soundOn, setSoundOn] = useState(true);
+  const [betInput, setBetInput] = useState(20);
+  const [seconds, setSeconds] = useState(POKER_TURN_TIMEOUT_SECONDS);
+  const [nextHandSecs, setNextHandSecs] = useState<number | null>(null);
+  const [potPulseKey, setPotPulseKey] = useState(0);
+
+  const clockOffsetRef = useRef(0);
+  const prevCommunityCountRef = useRef(0);
+  const prevPotRef = useRef(0);
+  const prevHandNumRef = useRef(0);
+  const lastTurnKeyRef = useRef<string | null>(null);
+  const lastShowdownKeyRef = useRef<string | null>(null);
+  const lastTickKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setSoundOn(isSoundEnabled());
+  }, []);
+
+  const {
+    data: room,
+    isLoading,
+    error,
+  } = useQuery({
+    queryKey: ["poker-room", roomId, player?.id],
+    enabled: Boolean(ready && player && hasName),
+    queryFn: () =>
+      loadRoom({
+        data: { room: roomId, player_id: player!.id, player_secret: player!.secret },
+      }),
+    retry: false,
+  });
+
+  // Sync server clock offset
+  useEffect(() => {
+    if (!room?.server_now) return;
+    const serverMs = Date.parse(room.server_now);
+    if (!Number.isNaN(serverMs)) {
+      clockOffsetRef.current = serverMs - Date.now();
+    }
+  }, [room?.server_now]);
+
+  // Turn countdown & auto next-hand countdown
+  useEffect(() => {
+    const updatedAtMs = room?.updated_at ? Date.parse(room.updated_at) : null;
+    const endedAtMs = room?.hand_ended_at ? Date.parse(room.hand_ended_at) : null;
+
+    const tick = () => {
+      const now = Date.now() + clockOffsetRef.current;
+      setSeconds(
+        updatedAtMs !== null && !Number.isNaN(updatedAtMs)
+          ? Math.max(0, POKER_TURN_TIMEOUT_SECONDS - Math.floor((now - updatedAtMs) / 1000))
+          : POKER_TURN_TIMEOUT_SECONDS,
+      );
+      if (room?.phase === "showdown" && endedAtMs !== null && !Number.isNaN(endedAtMs)) {
+        setNextHandSecs(
+          Math.max(0, POKER_NEXT_HAND_DELAY_SECONDS - Math.floor((now - endedAtMs) / 1000)),
+        );
+      } else {
+        setNextHandSecs(null);
+      }
+    };
+    tick();
+    const timer = setInterval(tick, 500);
+    return () => clearInterval(timer);
+  }, [room?.hand_ended_at, room?.phase, room?.updated_at]);
+
+  const own = room?.players.find((p) => p.user_id === player?.id);
+  const isHost = room?.lobby.host_id === player?.id;
+  const isMyTurn = Boolean(
+    room &&
+    player &&
+    room.lobby.status === "playing" &&
+    room.phase !== "showdown" &&
+    room.turn_id === player.id &&
+    own &&
+    !own.folded &&
+    !own.all_in &&
+    !own.spectating &&
+    !own.waiting_next_hand,
+  );
+
+  const actions = useMemo(
+    () =>
+      computeAvailablePokerActions({
+        isMyTurn,
+        chips: own?.chips ?? 0,
+        roundBet: own?.round_bet ?? 0,
+        currentBet: room?.current_bet ?? 0,
+        minRaise: room?.min_raise ?? room?.lobby.big_blind ?? 20,
+        bigBlind: room?.lobby.big_blind ?? 20,
+      }),
+    [
+      isMyTurn,
+      own?.chips,
+      own?.round_bet,
+      room?.current_bet,
+      room?.lobby.big_blind,
+      room?.min_raise,
+    ],
+  );
+
+  // Keep bet slider/input clamped to valid range whenever turn or current_bet changes
+  useEffect(() => {
+    if (!actions.canBetOrRaise) return;
+    setBetInput((curr) => {
+      if (curr < actions.minTargetBet || curr > actions.maxTargetBet) {
+        return actions.minTargetBet;
+      }
+      return curr;
+    });
+  }, [actions.canBetOrRaise, actions.maxTargetBet, actions.minTargetBet]);
+
+  // Sound & animation cues for card deals, community reveals, pot growth, turn alerts, and Showdown wins
+  useEffect(() => {
+    if (!room) return;
+    const commLen = room.community.length;
+    if (room.hand_number !== prevHandNumRef.current) {
+      prevHandNumRef.current = room.hand_number;
+      prevCommunityCountRef.current = commLen;
+      if (room.hand_number > 0 && soundOn) playCardDrawSound(false);
+    } else if (commLen > prevCommunityCountRef.current) {
+      prevCommunityCountRef.current = commLen;
+      if (soundOn) playCardDrawSound(false);
+    }
+
+    if (room.pot !== prevPotRef.current) {
+      if (room.pot > prevPotRef.current) {
+        setPotPulseKey((k) => k + 1);
+        if (soundOn) playChipSound(room.pot - prevPotRef.current >= room.lobby.big_blind * 4);
+      }
+      prevPotRef.current = room.pot;
+    }
+  }, [room, soundOn]);
+
+  useEffect(() => {
+    const key = isMyTurn && room ? `${room.hand_number}:${room.phase}:${room.updated_at}` : null;
+    if (key && key !== lastTurnKeyRef.current) {
+      lastTurnKeyRef.current = key;
+      if (soundOn) playMyTurnAlert();
+    } else if (!key) {
+      lastTurnKeyRef.current = null;
+    }
+  }, [isMyTurn, room, soundOn]);
+
+  useEffect(() => {
+    if (!room || !isMyTurn || seconds < 1 || seconds > TURN_WARNING_SECONDS) {
+      lastTickKeyRef.current = null;
+      return;
+    }
+    const key = `${room.updated_at}:${seconds}`;
+    if (key !== lastTickKeyRef.current) {
+      lastTickKeyRef.current = key;
+      if (soundOn) playCountdownTick(seconds);
+    }
+  }, [isMyTurn, room, seconds, soundOn]);
+
+  useEffect(() => {
+    if (!room || !player || room.phase !== "showdown" || !room.showdown_result) return;
+    const key = `${room.hand_number}:${room.hand_ended_at ?? ""}`;
+    if (key === lastShowdownKeyRef.current) return;
+    lastShowdownKeyRef.current = key;
+    recordLocalPokerHand(player.id, room);
+    const iWon = room.showdown_result.winners.some((w) => w.user_id === player.id);
+    if (iWon && soundOn) {
+      playShowdownWinSound();
+    }
+  }, [player, room, soundOn]);
+
+  const ownLiveHand = useMemo(() => {
+    if (!own || own.hand.length < 2 || !room || room.community.length < 3 || own.folded)
+      return null;
+    return evaluateBestPokerHand([...own.hand, ...room.community]);
+  }, [own, room]);
+
+  const winnerIds = useMemo(() => {
+    const set = new Set<string>();
+    if (room?.phase === "showdown" && room.showdown_result) {
+      for (const w of room.showdown_result.winners) set.add(w.user_id);
+    }
+    return set;
+  }, [room?.phase, room?.showdown_result]);
+
+  const winningCardSet = useMemo(() => {
+    const set = new Set<number>();
+    if (room?.phase === "showdown" && room.showdown_result) {
+      for (const w of room.showdown_result.winners) {
+        for (const c of w.best_cards) set.add(c);
+      }
+    }
+    return set;
+  }, [room?.phase, room?.showdown_result]);
+
+  const runAction = useCallback(
+    async (
+      name:
+        | "join"
+        | "start"
+        | "fold"
+        | "check"
+        | "call"
+        | "bet"
+        | "raise"
+        | "all_in"
+        | "next_hand"
+        | "new_match"
+        | "leave",
+      payload?: Record<string, string | number | boolean>,
+    ) => {
+      if (!player) return;
+      unlockTurnAudio();
+      setBusy(true);
+      try {
+        await act({
+          data: {
+            action: name,
+            room: roomId,
+            player_id: player.id,
+            player_secret: player.secret,
+            ...(payload ? { payload } : {}),
+          },
+        });
+        if (name === "leave") {
+          setLeaveOpen(false);
+          query.removeQueries({ queryKey: ["poker-room", roomId] });
+          await query.invalidateQueries({ queryKey: ["poker-lobbies"] });
+          await navigate({ to: "/poker" });
+        } else {
+          await Promise.all([
+            query.invalidateQueries({ queryKey: ["poker-room", roomId] }),
+            query.invalidateQueries({ queryKey: ["poker-lobbies"] }),
+          ]);
+        }
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Não foi possível completar a ação.");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [act, navigate, player, query, roomId],
+  );
+
+  async function handleJoinWithName(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const clean = nameInput.trim();
+    if (clean.length < 2) {
+      toast.error("Digite um nome com pelo menos 2 caracteres.");
+      return;
+    }
+    setName(clean);
+    await runAction("join", { player_name: clean });
+  }
+
+  function copyInvite() {
+    if (!room?.invite) return;
+    void navigator.clipboard.writeText(room.invite);
+    toast.success(`Código ${room.invite} copiado!`);
+  }
+
+  const orderedSeats = useMemo(
+    () => (room ? buildOrderedPokerSeats(room.players, room.lobby.capacity, player?.id) : []),
+    [player?.id, room],
+  );
+
+  const presentCount = room?.players.filter((p) => !p.abandoned && !p.left_at).length ?? 0;
+  const activeTurnPlayer = room?.players.find((p) => p.user_id === room.turn_id);
+  const canStartGame = Boolean(room?.lobby.status === "waiting" && isHost && presentCount >= 2);
+  const canStartNewMatch = Boolean(room?.lobby.status === "finished" && presentCount >= 2);
+
+  return (
+    <AppShell title={room ? `Poker · ${room.lobby.name}` : "Mesa de Poker"}>
+      <div className="section-heading game-header">
+        <Button
+          variant="ghost"
+          disabled={busy}
+          onClick={() => {
+            if (room && own && !own.abandoned) {
+              if (room.lobby.status === "playing" && !own.folded && !own.spectating) {
+                setLeaveOpen(true);
+              } else {
+                void runAction("leave");
+              }
+            } else {
+              void navigate({ to: "/poker" });
+            }
+          }}
+        >
+          <ArrowLeft />
+          Mesas de Poker
+        </Button>
+
+        <div className="flex gap-3 items-center">
+          <Button
+            size="icon"
+            variant="ghost"
+            title={soundOn ? "Desativar som" : "Ativar som"}
+            aria-label={soundOn ? "Desativar som" : "Ativar som"}
+            onClick={() => {
+              const next = !soundOn;
+              setSoundOn(next);
+              setSoundEnabled(next);
+              unlockTurnAudio();
+              if (next) playChipSound();
+            }}
+          >
+            {soundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}
+          </Button>
+          <span className="text-xs text-muted-foreground flex items-center gap-2">
+            {connected ? <Wifi size={13} /> : <WifiOff size={13} />}
+            <span className="hidden sm:inline">{connected ? "Conectado" : "Reconectando…"}</span>
+          </span>
+          {room && (
+            <Button
+              variant="outline"
+              onClick={() => setLeaveOpen(true)}
+              disabled={busy || own?.abandoned}
+            >
+              <LogOut />
+              Sair da mesa
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {!ready ? (
+        <div className="empty-state">Preparando a mesa de Poker…</div>
+      ) : !hasName ? (
+        <div className="empty-state max-w-md mx-auto">
+          <UserRound size={30} />
+          <h2 className="text-xl text-foreground mb-2">Seu lugar na mesa de Poker está pronto.</h2>
+          <p className="text-xs mb-5">
+            Digite seu nome para sentar e receber suas fichas virtuais.
+          </p>
+          <form onSubmit={handleJoinWithName} className="form-stack max-w-xs mx-auto text-left">
+            <label className="field">
+              Seu nome
+              <Input
+                value={nameInput}
+                onChange={(e) => setNameInput(e.target.value)}
+                minLength={2}
+                maxLength={24}
+                placeholder="Ex.: Matheus"
+                required
+              />
+            </label>
+            <Button type="submit" disabled={busy}>
+              Sentar na mesa
+            </Button>
+          </form>
+        </div>
+      ) : isLoading ? (
+        <div className="empty-state">Carregando mesa de Poker…</div>
+      ) : error || !room ? (
+        <div className="empty-state max-w-md mx-auto">
+          <ShieldAlert size={30} className="text-destructive" />
+          <h2 className="text-lg text-foreground mt-2 mb-2">
+            {error instanceof Error ? error.message : "Mesa de Poker não encontrada."}
+          </h2>
+          <p className="text-xs mb-5">
+            Se você recebeu o link de uma mesa pública, clique abaixo para sentar.
+          </p>
+          <div className="flex flex-wrap gap-3 justify-center">
+            <Button
+              disabled={busy}
+              onClick={() => runAction("join", { player_name: player!.name })}
+            >
+              Entrar nesta mesa
+            </Button>
+            <Button variant="outline" onClick={() => navigate({ to: "/poker" })}>
+              Voltar às mesas
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="poker-room-wrap">
+          {/* Room header bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-xl sm:text-2xl font-semibold text-foreground">
+                  {room.lobby.name}
+                </h1>
+                <span className="poker-phase-badge">
+                  {room.hand_number > 0 ? `Mão #${room.hand_number} · ` : ""}
+                  {POKER_PHASE_LABELS[room.phase]}
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground mt-1">
+                Texas Hold&apos;em · Blinds {tokenFormat(room.lobby.small_blind)}/
+                {tokenFormat(room.lobby.big_blind)} · Fichas iniciais:{" "}
+                {tokenFormat(room.lobby.starting_chips)} · {presentCount}/{room.lobby.capacity}{" "}
+                jogadores
+              </p>
+            </div>
+
+            {room.invite && (
+              <button type="button" onClick={copyInvite} className="invite-pill">
+                <span>Convite: {room.invite}</span>
+                <Copy size={13} />
+              </button>
+            )}
+          </div>
+
+          {/* Spectator / busted notice */}
+          {own?.spectating && room.lobby.status === "playing" && (
+            <div className="turn-banner mb-4">
+              <div className="turn-banner-main">
+                <span className="turn-banner-avatar">
+                  <Eye size={18} />
+                </span>
+                <div className="turn-banner-copy">
+                  <span className="turn-banner-badge">Modo espectador</span>
+                  <h2 className="turn-banner-title">Suas fichas acabaram nesta partida</h2>
+                  <p className="turn-banner-subtitle">
+                    Você pode continuar acompanhando a mesa como espectador ou sair quando quiser.
+                  </p>
+                </div>
+              </div>
+              <Button variant="outline" size="sm" onClick={() => setLeaveOpen(true)}>
+                Sair da mesa
+              </Button>
+            </div>
+          )}
+
+          {/* Oval Poker Table */}
+          <div className="table-stage poker-table-stage">
+            <div className="table-area poker-table-area">
+              {orderedSeats.map(({ seat, player: p, position }) => {
+                const isSelf = Boolean(p && p.user_id === player?.id);
+                const isTurn = Boolean(
+                  p && room.turn_id === p.user_id && room.phase !== "showdown",
+                );
+                const isDealer = Boolean(p && room.dealer_seat === p.seat && room.hand_number > 0);
+                const isSB = Boolean(p && room.sb_user_id === p.user_id && room.hand_number > 0);
+                const isBB = Boolean(p && room.bb_user_id === p.user_id && room.hand_number > 0);
+                const isWinner = Boolean(p && winnerIds.has(p.user_id));
+                const statusInfo = p
+                  ? seatStatusMeta(p, isTurn, isWinner, room.lobby.status)
+                  : null;
+                const showdownHand =
+                  p && room.phase === "showdown"
+                    ? room.showdown_result?.hands.find((h) => h.user_id === p.user_id)
+                    : null;
+
+                return (
+                  <div
+                    key={p ? p.user_id : `empty-${seat}`}
+                    className={`table-seat poker-seat ${isTurn ? "current" : ""} ${isSelf ? "self" : ""} ${!p ? "empty" : ""} ${p?.folded || p?.spectating ? "opacity-60" : ""} ${isWinner ? "is-winner" : ""}`}
+                    style={{ left: `${position.left}%`, top: `${position.top}%` }}
+                  >
+                    {/* Dealer / SB / BB chips */}
+                    {(isDealer || isSB || isBB) && (
+                      <div className="poker-role-chips">
+                        {isDealer && (
+                          <span className="poker-role-chip is-dealer" title="Dealer (Botão)">
+                            D
+                          </span>
+                        )}
+                        {isSB && (
+                          <span className="poker-role-chip is-sb" title="Small Blind">
+                            SB
+                          </span>
+                        )}
+                        {isBB && (
+                          <span className="poker-role-chip is-bb" title="Big Blind">
+                            BB
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    <span className="avatar">
+                      {p ? playerInitials(p.player_name) : <Users size={14} />}
+                    </span>
+                    <p title={p?.player_name ?? "Lugar livre"}>
+                      {p ? (isSelf ? `${p.player_name} (Você)` : p.player_name) : "Lugar livre"}
+                    </p>
+                    <small className="poker-seat-chips">
+                      {p ? `${tokenFormat(p.chips)} fichas` : "Aguardando…"}
+                    </small>
+
+                    {p && statusInfo && (
+                      <span className={`poker-status-pill tone-${statusInfo.tone}`}>
+                        {statusInfo.label}
+                      </span>
+                    )}
+
+                    {p && p.last_action && room.lobby.status === "playing" && (
+                      <span className="poker-last-action">
+                        {formatPokerActionLabel(p.last_action, p.last_action_amount)}
+                      </span>
+                    )}
+
+                    {/* Opponent hole cards (back during play, face-up at Showdown!) */}
+                    {p && !isSelf && p.card_count > 0 && room.lobby.status === "playing" && (
+                      <div className="poker-opponent-cards">
+                        {p.hand.length === 2 ? (
+                          p.hand.map((cardId) => (
+                            <div
+                              key={cardId}
+                              className={`poker-mini-revealed ${winningCardSet.has(cardId) ? "is-winning-card" : ""}`}
+                            >
+                              <PlayingCard id={cardId} interactive3d={false} />
+                            </div>
+                          ))
+                        ) : (
+                          <>
+                            <span className="opponent-mini-card poker-mini-back">
+                              <span className="opponent-mini-card-inner">♠</span>
+                            </span>
+                            <span className="opponent-mini-card poker-mini-back">
+                              <span className="opponent-mini-card-inner">♠</span>
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {showdownHand && (
+                      <span className="poker-showdown-hand-tag">{showdownHand.hand_name}</span>
+                    )}
+
+                    {p && p.round_bet > 0 && (
+                      <span className="poker-bet-chip">
+                        <Coins size={11} />
+                        {tokenFormat(p.round_bet)}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+
+              {/* Center of Poker Table */}
+              <div className="table-center poker-center">
+                {room.lobby.status === "waiting" ? (
+                  <div className="text-center max-w-xs px-3">
+                    <span className="eyebrow">MESA PRONTA PARA COMEÇAR</span>
+                    <h2 className="text-lg font-semibold text-foreground mt-1 mb-2">
+                      {presentCount < 2
+                        ? "Aguardando mais jogadores…"
+                        : isHost
+                          ? "Todos prontos para dar as cartas!"
+                          : "Aguardando o anfitrião iniciar…"}
+                    </h2>
+                    <p className="text-xs text-muted-foreground mb-4">
+                      Blinds {tokenFormat(room.lobby.small_blind)}/
+                      {tokenFormat(room.lobby.big_blind)} · {tokenFormat(room.lobby.starting_chips)}{" "}
+                      fichas iniciais.
+                    </p>
+                    {canStartGame && (
+                      <Button disabled={busy} onClick={() => runAction("start")} className="gap-2">
+                        <Play size={15} />
+                        {busy ? "Distribuindo…" : "Iniciar partida de Poker"}
+                      </Button>
+                    )}
+                  </div>
+                ) : room.lobby.status === "finished" ? (
+                  <div className="text-center max-w-sm px-3">
+                    <Trophy size={34} className="mx-auto text-gold mb-2" />
+                    <h2 className="text-xl font-semibold text-foreground">Partida encerrada!</h2>
+                    <p className="text-xs text-muted-foreground mt-1 mb-4">
+                      {room.players
+                        .filter((p) => !p.abandoned && p.chips > 0)
+                        .map((p) => `${p.player_name} terminou com ${tokenFormat(p.chips)} fichas`)
+                        .join(" · ") || "Sem jogadores com fichas restantes."}
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      {canStartNewMatch && (
+                        <Button disabled={busy} onClick={() => runAction("new_match")}>
+                          <RotateCw size={15} />
+                          Nova partida (recomeçar fichas)
+                        </Button>
+                      )}
+                      <Button variant="outline" onClick={() => runAction("leave")}>
+                        Voltar às mesas
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    {/* Pot & Side Pots */}
+                    <div key={potPulseKey} className="poker-pot-area">
+                      <div className="poker-main-pot">
+                        <Coins size={15} className="text-gold" />
+                        <span>POTE TOTAL</span>
+                        <strong>{tokenFormat(room.pot)}</strong>
+                      </div>
+                      {room.side_pots.length > 1 && (
+                        <div className="poker-side-pots">
+                          {room.side_pots.map((sp, idx) => (
+                            <span key={idx} className="poker-side-pot-pill">
+                              {idx === 0 ? "Principal" : `Secundário #${idx}`}:{" "}
+                              <strong>{tokenFormat(sp.amount)}</strong>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 5 Community Card Slots (Flop / Turn / River) */}
+                    <div className="poker-community-board" aria-label="Cartas comunitárias">
+                      {Array.from({ length: 5 }, (_, slotIdx) => {
+                        const cardId = room.community[slotIdx];
+                        const isWinning = cardId !== undefined && winningCardSet.has(cardId);
+                        return (
+                          <div
+                            key={slotIdx}
+                            className={`poker-board-slot ${cardId !== undefined ? "is-dealt" : ""} ${isWinning ? "is-winning-card" : ""}`}
+                            style={{ "--board-delay": `${slotIdx * 90}ms` } as CSSProperties}
+                          >
+                            {cardId !== undefined ? (
+                              <PlayingCard id={cardId} interactive3d={false} />
+                            ) : (
+                              <span className="poker-board-placeholder">
+                                {slotIdx < 3 ? "FLOP" : slotIdx === 3 ? "TURN" : "RIVER"}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Live action ticker */}
+                    {room.last_event && <div className="poker-live-event">{room.last_event}</div>}
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Showdown Banner */}
+          {room.lobby.status === "playing" && room.phase === "showdown" && room.showdown_result && (
+            <div className="poker-showdown-banner mt-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <span className="poker-showdown-icon">
+                    <Trophy size={22} />
+                  </span>
+                  <div>
+                    <span className="eyebrow">
+                      {room.showdown_result.reason === "fold"
+                        ? "VITÓRIA POR DESISTÊNCIA"
+                        : "SHOWDOWN · RESULTADO DA MÃO"}
+                    </span>
+                    <h2 className="text-lg font-semibold text-foreground mt-0.5">
+                      {room.showdown_result.winners
+                        .map(
+                          (w) =>
+                            `${w.player_name} ganhou ${tokenFormat(w.amount)} fichas (${w.hand_name})`,
+                        )
+                        .join(" · ")}
+                    </h2>
+                    {room.showdown_result.hands.length > 0 && (
+                      <p className="text-xs text-muted-foreground mt-1">
+                        Mãos no Showdown:{" "}
+                        {room.showdown_result.hands
+                          .map((h) => `${h.player_name}: ${h.hand_name}`)
+                          .join(" | ")}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-3">
+                  {nextHandSecs !== null && (
+                    <span className="text-xs text-muted-foreground">
+                      Próxima mão em <strong className="text-foreground">{nextHandSecs}s</strong>
+                    </span>
+                  )}
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => runAction("next_hand")}
+                    className="gap-1.5"
+                  >
+                    <RotateCw size={14} />
+                    Próxima mão
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Turn Status Banner (during active betting streets) */}
+          {room.lobby.status === "playing" && room.phase !== "showdown" && (
+            <div
+              className={`turn-banner mt-4 ${
+                isMyTurn && seconds > 0 && seconds <= TURN_CRITICAL_SECONDS
+                  ? "is-time-critical"
+                  : isMyTurn
+                    ? "is-my-turn"
+                    : ""
+              }`}
+              role="status"
+              aria-live="polite"
+            >
+              <div className="turn-banner-main">
+                <span className="turn-banner-avatar" aria-hidden="true">
+                  {isMyTurn ? (
+                    <BellRing size={20} />
+                  ) : (
+                    playerInitials(activeTurnPlayer?.player_name ?? "JG")
+                  )}
+                </span>
+                <div className="turn-banner-copy">
+                  <span className="turn-banner-badge">
+                    {own?.waiting_next_hand
+                      ? "Aguardando próxima mão"
+                      : own?.folded
+                        ? "Você desistiu desta mão"
+                        : own?.all_in
+                          ? "Você está em All-in"
+                          : isMyTurn
+                            ? seconds <= TURN_CRITICAL_SECONDS
+                              ? `Sua vez — ${seconds}s!`
+                              : "É a sua vez"
+                            : "Jogando agora"}
+                  </span>
+                  <h2 className="turn-banner-title">
+                    {isMyTurn
+                      ? actions.canCheck
+                        ? "Sua vez — você pode dar Check ou apostar."
+                        : `Sua vez — faltam ${tokenFormat(actions.callAmount)} fichas para pagar.`
+                      : activeTurnPlayer
+                        ? `${activeTurnPlayer.player_name} está pensando…`
+                        : "Avançando rodada…"}
+                  </h2>
+                  <p className="turn-banner-subtitle">
+                    Aposta atual da rodada: {tokenFormat(room.current_bet)} fichas · Pote:{" "}
+                    {tokenFormat(room.pot)} fichas
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`turn-timer-pill ${
+                  seconds <= TURN_CRITICAL_SECONDS
+                    ? "is-critical"
+                    : seconds <= TURN_WARNING_SECONDS
+                      ? "is-warning"
+                      : ""
+                }`}
+              >
+                <Clock size={15} />
+                {seconds}s
+              </span>
+            </div>
+          )}
+
+          {/* Bottom Player Controls & Hole Cards */}
+          {own && !own.abandoned && (
+            <section className="poker-player-dock mt-4">
+              <div className="poker-own-hand-panel">
+                <div className="poker-own-cards">
+                  {own.hand.length === 2 ? (
+                    own.hand.map((cardId, idx) => (
+                      <div
+                        key={cardId}
+                        className={`poker-hole-card ${winningCardSet.has(cardId) ? "is-winning-card" : ""}`}
+                        style={{ "--hole-idx": idx } as CSSProperties}
+                      >
+                        <PlayingCard id={cardId} />
+                      </div>
+                    ))
+                  ) : (
+                    <div className="text-xs text-muted-foreground px-3 py-6">
+                      {own.spectating
+                        ? "Assistindo como espectador"
+                        : own.waiting_next_hand
+                          ? "Suas cartas chegam na próxima mão"
+                          : "Aguardando distribuição…"}
+                    </div>
+                  )}
+                </div>
+
+                <div className="poker-own-meta">
+                  <div className="flex items-center gap-2">
+                    <Coins size={16} className="text-gold" />
+                    <span className="text-lg font-bold text-foreground">
+                      {tokenFormat(own.chips)}
+                    </span>
+                    <span className="text-xs text-muted-foreground">fichas</span>
+                  </div>
+                  {own.hand_bet > 0 && (
+                    <span className="text-xs text-muted-foreground">
+                      No pote:{" "}
+                      <strong className="text-foreground">{tokenFormat(own.hand_bet)}</strong>
+                    </span>
+                  )}
+                  {ownLiveHand && (
+                    <span className="poker-live-hand-pill">
+                      <Sparkles size={12} />
+                      {ownLiveHand.name}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Action buttons */}
+              <div className="poker-controls-panel">
+                <div className="poker-primary-actions">
+                  <Button
+                    variant="destructive"
+                    disabled={busy || !actions.canFold}
+                    onClick={() => runAction("fold")}
+                    className="h-11 gap-1.5"
+                  >
+                    <Hand size={15} />
+                    Fold
+                  </Button>
+
+                  <Button
+                    variant="secondary"
+                    disabled={busy || !actions.canCheck}
+                    onClick={() => runAction("check")}
+                    className="h-11 gap-1.5"
+                  >
+                    <Check size={15} />
+                    Check
+                  </Button>
+
+                  <Button
+                    variant="default"
+                    disabled={busy || !actions.canCall}
+                    onClick={() => runAction("call")}
+                    className="h-11 gap-1.5"
+                  >
+                    <Coins size={15} />
+                    {actions.canCall ? `Call ${tokenFormat(actions.callAmount)}` : "Call"}
+                  </Button>
+
+                  <Button
+                    variant="outline"
+                    disabled={busy || !actions.canAllIn}
+                    onClick={() => runAction("all_in")}
+                    className="h-11 gap-1.5 border-gold/50 text-gold hover:bg-gold/15"
+                  >
+                    <Flame size={15} />
+                    All-in ({tokenFormat(own.chips)})
+                  </Button>
+                </div>
+
+                {actions.canBetOrRaise && (
+                  <div className="poker-raise-box">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                      <span className="text-xs text-muted-foreground">
+                        {actions.isRaise ? "Aumentar aposta para:" : "Valor da aposta:"}
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          { label: "Mín", val: actions.minTargetBet },
+                          {
+                            label: "½ Pote",
+                            val: Math.min(
+                              actions.maxTargetBet,
+                              Math.max(
+                                actions.minTargetBet,
+                                room.current_bet + Math.round(room.pot / 2),
+                              ),
+                            ),
+                          },
+                          {
+                            label: "Pote",
+                            val: Math.min(
+                              actions.maxTargetBet,
+                              Math.max(actions.minTargetBet, room.current_bet + room.pot),
+                            ),
+                          },
+                        ].map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            className="poker-preset-btn"
+                            onClick={() => setBetInput(preset.val)}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3">
+                      <input
+                        type="range"
+                        aria-label="Definir valor da aposta"
+                        min={actions.minTargetBet}
+                        max={actions.maxTargetBet}
+                        step={Math.max(1, room.lobby.small_blind)}
+                        value={Math.min(
+                          actions.maxTargetBet,
+                          Math.max(actions.minTargetBet, betInput),
+                        )}
+                        onChange={(e) => setBetInput(Number(e.target.value))}
+                        className="poker-bet-slider flex-1 min-w-[140px]"
+                      />
+                      <Input
+                        type="number"
+                        aria-label="Valor numérico da aposta"
+                        min={actions.minTargetBet}
+                        max={actions.maxTargetBet}
+                        value={betInput}
+                        onChange={(e) => setBetInput(Number(e.target.value))}
+                        className="w-24 h-10 text-center"
+                      />
+                      <Button
+                        disabled={busy}
+                        onClick={() =>
+                          runAction(actions.isRaise ? "raise" : "bet", {
+                            amount: Math.min(
+                              actions.maxTargetBet,
+                              Math.max(actions.minTargetBet, Math.round(betInput)),
+                            ),
+                          })
+                        }
+                        className="h-10"
+                      >
+                        {actions.isRaise ? "Raise" : "Bet"}{" "}
+                        {tokenFormat(
+                          Math.min(
+                            actions.maxTargetBet,
+                            Math.max(actions.minTargetBet, Math.round(betInput)),
+                          ),
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* Compact live action log */}
+          {room.event_log.length > 0 && (
+            <div className="poker-event-feed mt-4">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Últimas ações na mesa
+              </span>
+              <div className="poker-event-list">
+                {[...room.event_log]
+                  .reverse()
+                  .slice(0, 6)
+                  .map((ev, i) => (
+                    <span key={`${ev.at}-${i}`} className="poker-event-item">
+                      {ev.text}
+                    </span>
+                  ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      <Dialog open={leaveOpen} onOpenChange={setLeaveOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Sair da mesa de Poker?</DialogTitle>
+            <DialogDescription>
+              {room?.lobby.status === "playing" && own && !own.folded && !own.spectating
+                ? "Você está com cartas ativas nesta mão. Se sair agora, sua mão será automaticamente descartada (Fold) e as fichas já apostadas permanecem no pote."
+                : "Você voltará ao salão de Poker. Se ninguém permanecer na mesa, ela será encerrada."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex gap-3 justify-end">
+            <Button variant="outline" onClick={() => setLeaveOpen(false)}>
+              Ficar na mesa
+            </Button>
+            <Button variant="destructive" disabled={busy} onClick={() => runAction("leave")}>
+              Confirmar saída
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </AppShell>
+  );
+}

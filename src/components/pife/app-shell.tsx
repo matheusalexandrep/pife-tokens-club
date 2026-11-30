@@ -8,6 +8,8 @@ import {
   UserRound,
   Pencil,
   Download,
+  Spade,
+  BarChart3,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NameDialog } from "./name-dialog";
@@ -27,8 +29,30 @@ export function AppShell({
   const [nameDialogOpen, setNameDialogOpen] = useState(false);
   const path = useLocation({ select: (l) => l.pathname });
   const links = [
-    { to: "/" as const, label: "Salão de jogos", icon: LayoutGrid },
-    { to: "/regras" as const, label: "Como jogar", icon: BookOpen },
+    {
+      to: "/" as const,
+      label: "Pife (Salão)",
+      icon: LayoutGrid,
+      match: (p: string) => p === "/" || p.startsWith("/sala/"),
+    },
+    {
+      to: "/poker" as const,
+      label: "Poker Hold'em",
+      icon: Spade,
+      match: (p: string) => p === "/poker" || p === "/poker/" || p.startsWith("/poker/sala/"),
+    },
+    {
+      to: "/poker/historico" as const,
+      label: "Histórico Poker",
+      icon: BarChart3,
+      match: (p: string) => p === "/poker/historico",
+    },
+    {
+      to: "/regras" as const,
+      label: "Como jogar",
+      icon: BookOpen,
+      match: (p: string) => p === "/regras",
+    },
   ];
 
   return (
@@ -38,12 +62,12 @@ export function AppShell({
           <span className="brand-symbol">♠</span>
           <span>
             Pife<span className="font-normal"> Club</span>
-            <small>BOAS CARTAS. BOA COMPANHIA.</small>
+            <small>PIFE &amp; POKER TEXAS HOLD&apos;EM</small>
           </span>
         </Link>
         <nav className="sidebar-nav">
-          {links.map(({ to, label, icon: Icon }) => (
-            <Link key={to} to={to} className={`nav-item ${path === to ? "active" : ""}`}>
+          {links.map(({ to, label, icon: Icon, match }) => (
+            <Link key={to} to={to} className={`nav-item ${match(path) ? "active" : ""}`}>
               <Icon size={18} />
               <span>{label}</span>
             </Link>
@@ -108,6 +132,14 @@ export function AppShell({
             )}
           </div>
         </header>
+        <nav className="mobile-mode-nav" aria-label="Navegação rápida">
+          {links.map(({ to, label, icon: Icon, match }) => (
+            <Link key={to} to={to} className={`mobile-mode-link ${match(path) ? "active" : ""}`}>
+              <Icon size={14} />
+              <span>{label}</span>
+            </Link>
+          ))}
+        </nav>
         <div className="content">{children}</div>
       </main>
       <NameDialog open={nameDialogOpen} onOpenChange={setNameDialogOpen} />
