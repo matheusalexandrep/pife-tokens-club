@@ -89,6 +89,13 @@ export type Room = {
   last_discard_by?: string | null;
   first_turn_extra_draw?: boolean;
   last_drawn_card?: number | null;
+  initial_draw_done?: boolean;
+  initial_starter_id?: string | null;
+  initial_draw_round?: number;
+  initial_draw_participants?: string[];
+  initial_draw_picks?: Record<string, number>;
+  initial_draw_prev_picks?: Record<string, number>;
+  initial_draw_resolved_at?: string | null;
   winner_id: string | null;
   revealed: number[][];
   updated_at: string;

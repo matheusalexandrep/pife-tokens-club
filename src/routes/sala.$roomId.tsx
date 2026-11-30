@@ -40,6 +40,7 @@ import {
   playCardDrawSound,
   playCountdownTick,
   playMyTurnAlert,
+  playShowdownWinSound,
   playTurnChime,
   setSoundEnabled,
   unlockTurnAudio,
@@ -680,6 +681,8 @@ function GameRoom() {
     async (
       name:
         | "start"
+        | "initial_draw_pick"
+        | "begin_after_draw"
         | "draw"
         | "pickup"
         | "discard"
@@ -846,6 +849,46 @@ function GameRoom() {
   );
 
   const isRoundEnd = room?.lobby.status === "playing" && room.phase === "round_end";
+  const isInitialDraw = room?.lobby.status === "playing" && room.phase === "initial_draw";
+
+  const initialDrawParticipants = room?.initial_draw_participants ?? [];
+  const initialDrawPicks = room?.initial_draw_picks ?? {};
+  const initialDrawPrevPicks = room?.initial_draw_prev_picks ?? {};
+  const initialDrawRound = room?.initial_draw_round ?? 1;
+  const initialDrawResolved = Boolean(isInitialDraw && room?.initial_draw_resolved_at);
+  const canPickInitialCard = Boolean(
+    isInitialDraw &&
+    !initialDrawResolved &&
+    !busy &&
+    player &&
+    initialDrawParticipants.includes(player.id) &&
+    initialDrawPicks[player.id] === undefined,
+  );
+
+  // Audio feedback when initial draw cards flip or a draw winner is crowned
+  const prevInitialPickCountRef = useRef(0);
+  const prevInitialWinnerRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isInitialDraw || !room) {
+      prevInitialPickCountRef.current = 0;
+      prevInitialWinnerRef.current = null;
+      return;
+    }
+    const pickCount = Object.keys(room.initial_draw_picks ?? {}).length;
+    if (pickCount > prevInitialPickCountRef.current && soundOn) {
+      playCardDrawSound();
+    }
+    prevInitialPickCountRef.current = pickCount;
+
+    if (
+      room.initial_draw_resolved_at &&
+      room.initial_starter_id &&
+      prevInitialWinnerRef.current !== room.initial_starter_id
+    ) {
+      prevInitialWinnerRef.current = room.initial_starter_id;
+      if (soundOn) playShowdownWinSound();
+    }
+  }, [isInitialDraw, room, soundOn]);
 
   const presentMatchPlayers =
     room?.players.filter(
@@ -931,6 +974,7 @@ function GameRoom() {
     !soleWaitingOpponentReturn &&
     room?.lobby.status === "playing" &&
     room.phase !== "round_end" &&
+    room.phase !== "initial_draw" &&
     !own?.abandoned &&
     !ownEliminated &&
     !ownSittingOut &&
@@ -953,6 +997,7 @@ function GameRoom() {
     !soleWaitingOpponentReturn &&
     room?.lobby.status === "playing" &&
     room.phase !== "round_end" &&
+    room.phase !== "initial_draw" &&
     seconds === 0
       ? `${room.updated_at}:${room.turn_id}`
       : null;
@@ -1738,6 +1783,188 @@ function GameRoom() {
                   )}
                 </div>
               </>
+            ) : isInitialDraw ? (
+              <section className="initial-draw-stage" aria-label="Sorteio inicial">
+                <div className="initial-draw-header">
+                  <span className="eyebrow">
+                    {initialDrawRound > 1
+                      ? `SORTEIO INICIAL · DESEMPATE (RODADA ${initialDrawRound})`
+                      : "SORTEIO INICIAL"}
+                  </span>
+                  <h2 className="initial-draw-title">Quem começa?</h2>
+                  <p className="initial-draw-subtitle">
+                    {initialDrawResolved && room.initial_starter_id
+                      ? `Jogador ${findName(room.initial_starter_id)} retirou a maior carta e começará a partida!`
+                      : initialDrawRound > 1
+                        ? "Houve empate na maior carta! Somente os jogadores empatados retiram uma nova carta do monte."
+                        : "Cada jogador retira a primeira carta do monte para definir quem começa a partida."}
+                  </p>
+                  <p className="initial-draw-rule-note">
+                    Ordem:{" "}
+                    <strong>
+                      K &gt; Q &gt; J &gt; 10 &gt; 9 &gt; 8 &gt; 7 &gt; 6 &gt; 5 &gt; 4 &gt; 3 &gt;
+                      2 &gt; A (1)
+                    </strong>{" "}
+                    · Naipes não desempatam
+                  </p>
+                </div>
+
+                {initialDrawResolved && room.initial_starter_id && (
+                  <div className="initial-draw-winner-banner">
+                    <Trophy size={24} className="text-gold shrink-0" />
+                    <div className="text-left">
+                      <strong>
+                        Jogador {findName(room.initial_starter_id)} retirou a maior carta e começará
+                        a partida!
+                      </strong>
+                      <span>
+                        Devolvendo as cartas, embaralhando as 104 cartas e distribuindo 9 para cada
+                        jogador…
+                      </span>
+                    </div>
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => void action("begin_after_draw")}
+                      className="shrink-0"
+                    >
+                      Começar agora
+                    </Button>
+                  </div>
+                )}
+
+                <div className="initial-draw-deck-area">
+                  <div className="initial-draw-deck-pile">
+                    <CardBack3D
+                      stackDepth={4}
+                      disabled={!canPickInitialCard}
+                      ariaLabel="Retirar carta do monte para o sorteio"
+                      onClick={() => {
+                        if (!canPickInitialCard) return;
+                        unlockTurnAudio();
+                        void action("initial_draw_pick");
+                      }}
+                    />
+                    <small className="text-[11px] text-muted-foreground tracking-wider uppercase mt-2">
+                      Monte · {room.deck_count} cartas viradas
+                    </small>
+                  </div>
+
+                  {!initialDrawResolved && (
+                    <div className="initial-draw-action-box">
+                      {canPickInitialCard ? (
+                        <Button
+                          size="lg"
+                          disabled={busy}
+                          onClick={() => {
+                            unlockTurnAudio();
+                            void action("initial_draw_pick");
+                          }}
+                          className="h-11 px-6 gap-2"
+                        >
+                          <ArrowDownToLine size={16} />
+                          {busy
+                            ? "Retirando…"
+                            : initialDrawRound > 1
+                              ? "Retirar carta (Desempate)"
+                              : "Retirar carta"}
+                        </Button>
+                      ) : player && initialDrawPicks[player.id] !== undefined ? (
+                        <p className="text-xs text-primary font-medium">
+                          Carta retirada! Aguardando os demais jogadores retirarem…
+                        </p>
+                      ) : player &&
+                        initialDrawRound > 1 &&
+                        !initialDrawParticipants.includes(player.id) ? (
+                        <p className="text-xs text-muted-foreground">
+                          Aguardando o desempate entre os jogadores empatados…
+                        </p>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">
+                          Aguardando os jogadores confirmados retirarem suas cartas…
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  className="initial-draw-grid"
+                  data-player-count={
+                    room.players.filter((p) => !p.abandoned && !p.waiting_next_match).length
+                  }
+                >
+                  {room.players
+                    .filter((p) => !p.abandoned && !p.waiting_next_match)
+                    .map((p) => {
+                      const isSelf = p.user_id === player?.id;
+                      const displayName = playerDisplayName(p);
+                      const inCurrentRound = initialDrawParticipants.includes(p.user_id);
+                      const currentCard = initialDrawPicks[p.user_id];
+                      const prevCard = initialDrawPrevPicks[p.user_id];
+                      const shownCard = currentCard !== undefined ? currentCard : prevCard;
+                      const isWinner = initialDrawResolved && room.initial_starter_id === p.user_id;
+                      const isTiedWaiting =
+                        !initialDrawResolved &&
+                        initialDrawRound > 1 &&
+                        inCurrentRound &&
+                        currentCard === undefined;
+                      const hasPickedNow = currentCard !== undefined;
+
+                      let statusLabel = "Aguardando";
+                      let statusTone = "waiting";
+                      if (isWinner) {
+                        statusLabel = "Vencedor";
+                        statusTone = "winner";
+                      } else if (hasPickedNow) {
+                        statusLabel = "Carta retirada";
+                        statusTone = "picked";
+                      } else if (isTiedWaiting) {
+                        statusLabel = "Empatado";
+                        statusTone = "tied";
+                      } else if (initialDrawRound > 1 && !inCurrentRound) {
+                        statusLabel = "Fora do desempate";
+                        statusTone = "out";
+                      }
+
+                      return (
+                        <div
+                          key={p.user_id}
+                          className={`initial-draw-player-card ${isWinner ? "is-winner" : ""} ${isTiedWaiting ? "is-tied" : ""} ${initialDrawRound > 1 && !inCurrentRound ? "opacity-65" : ""}`}
+                        >
+                          <div className="initial-draw-player-top">
+                            <span className="avatar !w-9 !h-9 !text-xs">
+                              {playerInitials(displayName)}
+                            </span>
+                            <div className="min-w-0 text-left">
+                              <p className="text-sm font-semibold text-foreground truncate">
+                                {isSelf ? `${displayName} (Você)` : displayName}
+                              </p>
+                              <span className={`initial-draw-status tone-${statusTone}`}>
+                                {statusLabel}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="initial-draw-card-slot">
+                            {shownCard !== undefined ? (
+                              <div
+                                key={`${initialDrawRound}-${shownCard}`}
+                                className={`initial-draw-revealed-card ${isWinner ? "is-winning-card" : ""}`}
+                              >
+                                <PlayingCard id={shownCard} interactive3d={false} />
+                              </div>
+                            ) : (
+                              <div className="initial-draw-card-empty">
+                                <span>{isTiedWaiting ? "Desempate" : "Aguardando"}</span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              </section>
             ) : (
               <>
                 <div className="table-stage">

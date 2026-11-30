@@ -129,6 +129,8 @@ const actionSchema = z.object({
     "join",
     "invite",
     "start",
+    "initial_draw_pick",
+    "begin_after_draw",
     "draw",
     "pickup",
     "discard",

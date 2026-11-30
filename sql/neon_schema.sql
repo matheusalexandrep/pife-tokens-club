@@ -62,12 +62,19 @@ CREATE TABLE IF NOT EXISTS public.game_states (
   deck integer[] NOT NULL DEFAULT '{}',
   discard integer[] NOT NULL DEFAULT '{}',
   turn_id uuid,
-  phase text NOT NULL DEFAULT 'draw' CHECK (phase IN ('draw', 'discard', 'round_end')),
+  phase text NOT NULL DEFAULT 'draw' CHECK (phase IN ('initial_draw', 'draw', 'discard', 'round_end')),
   round_number integer NOT NULL DEFAULT 1,
   round_winner_id uuid,
   last_discard_by uuid,
   first_turn_extra_draw boolean NOT NULL DEFAULT false,
   last_drawn_card integer,
+  initial_draw_done boolean NOT NULL DEFAULT false,
+  initial_starter_id uuid,
+  initial_draw_round integer NOT NULL DEFAULT 1,
+  initial_draw_participants uuid[] NOT NULL DEFAULT '{}',
+  initial_draw_picks jsonb NOT NULL DEFAULT '{}'::jsonb,
+  initial_draw_prev_picks jsonb NOT NULL DEFAULT '{}'::jsonb,
+  initial_draw_resolved_at timestamptz,
   winner_id uuid,
   updated_at timestamptz NOT NULL DEFAULT now(),
   revealed jsonb NOT NULL DEFAULT '[]'
@@ -81,6 +88,36 @@ ALTER TABLE public.game_states
 
 ALTER TABLE public.game_states
   ADD COLUMN IF NOT EXISTS last_drawn_card integer;
+
+ALTER TABLE public.game_states
+  ADD COLUMN IF NOT EXISTS initial_draw_done boolean NOT NULL DEFAULT false;
+
+ALTER TABLE public.game_states
+  ADD COLUMN IF NOT EXISTS initial_starter_id uuid;
+
+ALTER TABLE public.game_states
+  ADD COLUMN IF NOT EXISTS initial_draw_round integer NOT NULL DEFAULT 1;
+
+ALTER TABLE public.game_states
+  ADD COLUMN IF NOT EXISTS initial_draw_participants uuid[] NOT NULL DEFAULT '{}';
+
+ALTER TABLE public.game_states
+  ADD COLUMN IF NOT EXISTS initial_draw_picks jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+ALTER TABLE public.game_states
+  ADD COLUMN IF NOT EXISTS initial_draw_prev_picks jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+ALTER TABLE public.game_states
+  ADD COLUMN IF NOT EXISTS initial_draw_resolved_at timestamptz;
+
+DO $$
+BEGIN
+  ALTER TABLE public.game_states DROP CONSTRAINT IF EXISTS game_states_phase_check;
+  ALTER TABLE public.game_states
+    ADD CONSTRAINT game_states_phase_check
+    CHECK (phase IN ('initial_draw', 'draw', 'discard', 'round_end'));
+END;
+$$;
 
 CREATE INDEX IF NOT EXISTS lobby_members_user_idx ON public.lobby_members(user_id, lobby_id);
 CREATE INDEX IF NOT EXISTS lobbies_host_idx ON public.lobbies(host_id);
@@ -261,6 +298,100 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.pife_initial_draw_pick_internal(
+  p_room uuid,
+  p_player_id uuid
+)
+RETURNS void
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  g public.game_states;
+  d integer[];
+  card integer;
+  picks jsonb;
+  picked_cnt integer;
+  max_val integer;
+  tied_uids uuid[];
+BEGIN
+  SELECT * INTO g FROM public.game_states WHERE lobby_id = p_room;
+  IF g.lobby_id IS NULL OR g.phase <> 'initial_draw' THEN
+    RAISE EXCEPTION 'O sorteio inicial não está ativo.';
+  END IF;
+  IF g.initial_draw_resolved_at IS NOT NULL THEN
+    RAISE EXCEPTION 'O sorteio inicial já foi definido.';
+  END IF;
+  IF NOT (p_player_id = ANY(g.initial_draw_participants)) THEN
+    RAISE EXCEPTION 'Você não precisa retirar carta nesta rodada do sorteio.';
+  END IF;
+  IF g.initial_draw_picks ? p_player_id::text THEN
+    RAISE EXCEPTION 'Você já retirou sua carta nesta rodada do sorteio.';
+  END IF;
+
+  d := g.deck;
+  IF coalesce(cardinality(d), 0) = 0 THEN
+    -- Safety reshuffle if an extraordinary number of consecutive ties exhausted all 104 cards
+    SELECT array_agg(v ORDER BY gen_random_uuid()) INTO d
+    FROM generate_series(0, 103) v
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM jsonb_each_text(g.initial_draw_picks) kv
+      WHERE kv.value::int = v
+    );
+  END IF;
+
+  card := d[1];
+  d := d[2:cardinality(d)];
+  picks := g.initial_draw_picks || jsonb_build_object(p_player_id::text, card);
+
+  SELECT count(*)::int INTO picked_cnt
+  FROM unnest(g.initial_draw_participants) uid
+  WHERE picks ? uid::text;
+
+  IF picked_cnt < cardinality(g.initial_draw_participants) THEN
+    UPDATE public.game_states
+    SET
+      deck = d,
+      initial_draw_picks = picks,
+      updated_at = now()
+    WHERE lobby_id = p_room;
+    RETURN;
+  END IF;
+
+  -- Compare drawn cards: K (13) > Q (12) > J (11) > 10 > ... > 2 > A (1); suits never break ties
+  SELECT max((((picks->>uid::text)::int % 52) % 13) + 1) INTO max_val
+  FROM unnest(g.initial_draw_participants) uid;
+
+  SELECT coalesce(array_agg(m.user_id ORDER BY m.seat), '{}') INTO tied_uids
+  FROM public.lobby_members m
+  WHERE m.lobby_id = p_room
+    AND m.user_id = ANY(g.initial_draw_participants)
+    AND ((((picks->>m.user_id::text)::int % 52) % 13) + 1) = max_val;
+
+  IF cardinality(tied_uids) = 1 THEN
+    UPDATE public.game_states
+    SET
+      deck = d,
+      initial_draw_picks = picks,
+      initial_starter_id = tied_uids[1],
+      initial_draw_done = true,
+      initial_draw_resolved_at = now(),
+      updated_at = now()
+    WHERE lobby_id = p_room;
+  ELSE
+    UPDATE public.game_states
+    SET
+      deck = d,
+      initial_draw_prev_picks = picks,
+      initial_draw_picks = '{}'::jsonb,
+      initial_draw_participants = tied_uids,
+      initial_draw_round = g.initial_draw_round + 1,
+      updated_at = now()
+    WHERE lobby_id = p_room;
+  END IF;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION public.pife_apply_turn_timeout(p_room uuid)
 RETURNS boolean
 LANGUAGE plpgsql
@@ -283,7 +414,7 @@ BEGIN
     RETURN false;
   END IF;
   SELECT * INTO g FROM public.game_states WHERE lobby_id = p_room;
-  IF g.lobby_id IS NULL OR g.phase = 'round_end' OR g.turn_id IS NULL THEN
+  IF g.lobby_id IS NULL OR g.phase IN ('round_end', 'initial_draw') OR g.turn_id IS NULL THEN
     RETURN false;
   END IF;
   IF g.updated_at > now() - interval '20 seconds' THEN
@@ -417,8 +548,45 @@ BEGIN
       AND left_at IS NULL
       AND last_seen_at <= now() - interval '20 seconds';
 
-    -- Process all players whose 10s return grace window has expired
-    FOR x IN
+    -- Handle initial_draw stage: auto-advance to round 1 after winner reveal, or auto-pick for AFK/disconnected players
+    IF g.phase = 'initial_draw' THEN
+      IF g.initial_draw_resolved_at IS NOT NULL THEN
+        IF g.initial_draw_resolved_at <= now() - interval '3.5 seconds' THEN
+          PERFORM public.pife_deal_round(p_room, 1, g.initial_starter_id);
+          UPDATE public.lobbies SET revision = revision + 1 WHERE id = p_room;
+        END IF;
+      ELSE
+        -- Auto-pick for any participant who disconnected (>10s) or after 20s AFK so the draw never stalls
+        FOR x IN
+          SELECT m.user_id, m.left_at
+          FROM public.lobby_members m
+          WHERE m.lobby_id = p_room
+            AND m.user_id = ANY(g.initial_draw_participants)
+            AND NOT (g.initial_draw_picks ? m.user_id::text)
+            AND (
+              (m.left_at IS NOT NULL AND m.left_at <= now() - interval '10 seconds')
+              OR g.updated_at <= now() - interval '20 seconds'
+            )
+          ORDER BY m.seat
+        LOOP
+          SELECT * INTO g FROM public.game_states WHERE lobby_id = p_room;
+          IF g.phase = 'initial_draw'
+            AND g.initial_draw_resolved_at IS NULL
+            AND x.user_id = ANY(g.initial_draw_participants)
+            AND NOT (g.initial_draw_picks ? x.user_id::text)
+          THEN
+            PERFORM public.pife_initial_draw_pick_internal(p_room, x.user_id);
+            UPDATE public.lobbies SET revision = revision + 1 WHERE id = p_room;
+          END IF;
+        END LOOP;
+      END IF;
+    END IF;
+
+    SELECT * INTO g FROM public.game_states WHERE lobby_id = p_room;
+
+    -- Process all players whose 10s return grace window has expired (skip card returns during initial_draw)
+    IF g.phase <> 'initial_draw' THEN
+      FOR x IN
       SELECT *
       FROM public.lobby_members
       WHERE lobby_id = p_room
@@ -478,6 +646,7 @@ BEGIN
       SET revision = revision + 1
       WHERE id = p_room;
     END IF;
+    END IF;
 
     -- Count match players physically present vs. opponents still inside their 10s return grace window
     SELECT count(*) INTO present_match_cnt
@@ -528,7 +697,7 @@ BEGIN
       WHERE lobby_id = p_room;
 
       l.status := 'finished';
-    ELSIF present_match_cnt >= 2 AND in_grace_cnt = 0 AND g.phase <> 'round_end' THEN
+    ELSIF present_match_cnt >= 2 AND in_grace_cnt = 0 AND g.phase NOT IN ('round_end', 'initial_draw') THEN
       -- If everyone else in the current round expired but another present player is waiting_next_round, deal the next round
       SELECT count(*) INTO active_round_cnt
       FROM public.lobby_members
@@ -561,7 +730,7 @@ BEGIN
     -- Automatically execute AFK turn timeout on the server once 20s have elapsed (unless waiting alone for opponent's 10s return)
     IF l.status = 'playing'
       AND NOT (present_match_cnt = 1 AND in_grace_cnt > 0)
-      AND g.phase <> 'round_end'
+      AND g.phase NOT IN ('round_end', 'initial_draw')
       AND g.turn_id IS NOT NULL
       AND g.updated_at <= now() - interval '20 seconds'
     THEN
@@ -682,7 +851,7 @@ BEGIN
     END
   WHERE id = p_room;
 
-  SELECT array_agg(v ORDER BY random()) INTO d FROM generate_series(0, 103) v;
+  SELECT array_agg(v ORDER BY gen_random_uuid()) INTO d FROM generate_series(0, 103) v;
 
   UPDATE public.lobby_members
   SET hand = '{}', hand_motion = NULL
@@ -738,6 +907,8 @@ BEGIN
     last_discard_by = NULL,
     first_turn_extra_draw = true,
     last_drawn_card = NULL,
+    initial_draw_done = true,
+    initial_draw_resolved_at = NULL,
     revealed = '[]'::jsonb,
     updated_at = now()
   WHERE lobby_id = p_room;
@@ -941,13 +1112,69 @@ BEGIN
     END IF;
 
     UPDATE public.lobby_members
-    SET waiting_next_match = false, eliminated = false, points = l.match_tokens
+    SET waiting_next_match = false, eliminated = false, points = l.match_tokens, hand = '{}'
     WHERE lobby_id = v_room AND NOT abandoned;
 
-    PERFORM public.pife_deal_round(v_room, 1, NULL);
+    IF NOT g.initial_draw_done THEN
+      -- Stage "Sorteio inicial": dynamically identify ALL confirmed players present and shuffle 104 cards
+      SELECT array_agg(v ORDER BY gen_random_uuid()) INTO d FROM generate_series(0, 103) v;
+
+      UPDATE public.game_states
+      SET
+        deck = d,
+        discard = '{}',
+        turn_id = NULL,
+        phase = 'initial_draw',
+        round_number = 1,
+        round_winner_id = NULL,
+        last_discard_by = NULL,
+        first_turn_extra_draw = false,
+        last_drawn_card = NULL,
+        initial_starter_id = NULL,
+        initial_draw_round = 1,
+        initial_draw_participants = coalesce(
+          (
+            SELECT array_agg(user_id ORDER BY seat)
+            FROM public.lobby_members
+            WHERE lobby_id = v_room AND NOT abandoned AND left_at IS NULL
+          ),
+          '{}'
+        ),
+        initial_draw_picks = '{}'::jsonb,
+        initial_draw_prev_picks = '{}'::jsonb,
+        initial_draw_resolved_at = NULL,
+        winner_id = NULL,
+        revealed = '[]'::jsonb,
+        updated_at = now()
+      WHERE lobby_id = v_room;
+    ELSE
+      PERFORM public.pife_deal_round(v_room, 1, g.initial_starter_id);
+    END IF;
+
     UPDATE public.lobbies
     SET status = 'playing', empty_since = NULL, revision = revision + 1
     WHERE id = v_room;
+    RETURN v_room;
+  END IF;
+
+  IF v_action = 'initial_draw_pick' THEN
+    IF l.status <> 'playing' OR g.phase <> 'initial_draw' THEN
+      RAISE EXCEPTION 'O sorteio inicial não está ativo.';
+    END IF;
+    PERFORM public.pife_initial_draw_pick_internal(v_room, p_player_id);
+    UPDATE public.lobbies SET revision = revision + 1 WHERE id = v_room;
+    RETURN v_room;
+  END IF;
+
+  IF v_action = 'begin_after_draw' THEN
+    IF l.status <> 'playing' OR g.phase <> 'initial_draw' THEN
+      RETURN v_room;
+    END IF;
+    IF g.initial_draw_resolved_at IS NULL OR g.initial_starter_id IS NULL THEN
+      RAISE EXCEPTION 'O sorteio inicial ainda não terminou.';
+    END IF;
+    PERFORM public.pife_deal_round(v_room, 1, g.initial_starter_id);
+    UPDATE public.lobbies SET revision = revision + 1 WHERE id = v_room;
     RETURN v_room;
   END IF;
 
@@ -1114,6 +1341,10 @@ BEGIN
       UPDATE public.lobbies SET revision = revision + 1 WHERE id = v_room;
     END IF;
     RETURN v_room;
+  END IF;
+
+  IF g.phase = 'initial_draw' THEN
+    RAISE EXCEPTION 'Finalize o sorteio inicial antes de jogar.';
   END IF;
 
   IF g.phase = 'round_end' THEN
@@ -1537,6 +1768,13 @@ BEGIN
     'last_discard_by', g.last_discard_by,
     'first_turn_extra_draw', g.first_turn_extra_draw,
     'last_drawn_card', CASE WHEN g.turn_id = p_player_id THEN g.last_drawn_card ELSE NULL END,
+    'initial_draw_done', g.initial_draw_done,
+    'initial_starter_id', g.initial_starter_id,
+    'initial_draw_round', g.initial_draw_round,
+    'initial_draw_participants', to_jsonb(g.initial_draw_participants),
+    'initial_draw_picks', g.initial_draw_picks,
+    'initial_draw_prev_picks', g.initial_draw_prev_picks,
+    'initial_draw_resolved_at', g.initial_draw_resolved_at,
     'winner_id', g.winner_id,
     'revealed', g.revealed,
     'updated_at', g.updated_at,

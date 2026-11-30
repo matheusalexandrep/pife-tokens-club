@@ -58,14 +58,41 @@ async function makeRoom(
   return id;
 }
 
+async function completeInitialDraw(id: string, seatedPlayers: GuestPlayer[]) {
+  const byId = new Map(seatedPlayers.map((p) => [p.id, p]));
+  const viewer = seatedPlayers[0]!;
+  for (let guard = 0; guard < 12; guard++) {
+    const curr = await state(viewer, id);
+    if (curr.phase !== "initial_draw") return;
+    if (curr.initial_draw_resolved_at) {
+      await action(viewer, "begin_after_draw", id);
+      return;
+    }
+    const participants = curr.initial_draw_participants ?? [];
+    const picks = curr.initial_draw_picks ?? {};
+    for (const uid of participants) {
+      if (picks[uid] !== undefined) continue;
+      const pl = byId.get(uid);
+      if (pl) await action(pl, "initial_draw_pick", id);
+    }
+  }
+  throw new Error("Initial draw did not resolve within expected rounds");
+}
+
 async function fullRoom(capacity = 2, matchTokens = 10, lossPenalty = 2, winCards = 9) {
   const id = await makeRoom(capacity, matchTokens, lossPenalty, winCards);
+  const seated: GuestPlayer[] = [];
+  const host = players[0];
+  if (host) seated.push(host);
   for (let i = 1; i < capacity; i++) {
     const guest = players[i];
-    if (guest) await action(guest, "join", id, { player_name: guest.name });
+    if (guest) {
+      await action(guest, "join", id, { player_name: guest.name });
+      seated.push(guest);
+    }
   }
-  const host = players[0];
   if (host) await action(host, "start", id);
+  await completeInitialDraw(id, seated);
   return id;
 }
 
@@ -161,6 +188,7 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     // 2nd player joins 6-seat lobby -> host can start immediately with 2 players
     await action(p2, "join", id, { player_name: p2.name });
     await action(host, "start", id);
+    await completeInitialDraw(id, [host, p2]);
 
     // 3rd player joins while match is in progress -> enters queue (waiting_next_match)
     await action(p3, "join", id, { player_name: p3.name });
@@ -641,5 +669,119 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     const afterLeave = await state(p1, id);
     expect(afterLeave.lobby.status).toBe("playing");
     expect(afterLeave.players.find((pl) => pl.user_id === p3.id)).toBeUndefined();
+  });
+
+  it("runs dynamic initial draw for 2 to 6 players with K > Q > ... > 2 > A (1), tie-breaks, duplicate prevention, full 104-card reshuffle, and single execution per lobby", async () => {
+    // 1. Test Ace = 1 (lowest) loses to 2, and King = 13 (highest) beats everything, plus tie-break with 3 players!
+    const p1 = players[0]!;
+    const p2 = players[1]!;
+    const p3 = players[2]!;
+    const id3 = await makeRoom(6, 10, 5, 9);
+    await action(p2, "join", id3, { player_name: p2.name });
+    await action(p3, "join", id3, { player_name: p3.name });
+    await action(p1, "start", id3);
+
+    const drawStart = await state(p1, id3);
+    expect(drawStart.phase).toBe("initial_draw");
+    expect(drawStart.initial_draw_done).toBe(false);
+    expect(drawStart.deck_count).toBe(104);
+    expect(drawStart.initial_draw_participants).toEqual([p1.id, p2.id, p3.id]);
+
+    // Rig top of deck for deterministic verification:
+    // Round 1 picks: p1 gets K♣ (12), p2 gets K♠ (51) [TIE with K!], p3 gets A♥ (26) [value 1, loses!]
+    // Round 2 tie-break picks: p1 gets A♣ (0) [value 1], p2 gets 2♦ (14) [value 2 > Ace 1 -> p2 WINS!]
+    await sql.query(
+      `UPDATE public.game_states
+       SET deck = ARRAY[12, 51, 26, 0, 14] || deck[6:cardinality(deck)]
+       WHERE lobby_id = $1::uuid`,
+      [id3],
+    );
+
+    // p1 picks K♣ (12)
+    await action(p1, "initial_draw_pick", id3);
+    // Duplicate draw by p1 must be rejected!
+    await expect(action(p1, "initial_draw_pick", id3)).rejects.toThrow("já retirou sua carta");
+
+    // Public reveal: p3 sees p1's card immediately, deck_count dropped to 103
+    const mid1 = await state(p3, id3);
+    expect(mid1.initial_draw_picks?.[p1.id]).toBe(12);
+    expect(mid1.deck_count).toBe(103);
+
+    // p2 picks K♠ (51), p3 picks A♥ (26) -> TIE between p1 and p2 (suits never break ties!)
+    await action(p2, "initial_draw_pick", id3);
+    await action(p3, "initial_draw_pick", id3);
+
+    const afterTie = await state(p1, id3);
+    expect(afterTie.phase).toBe("initial_draw");
+    expect(afterTie.initial_draw_round).toBe(2);
+    expect(afterTie.initial_draw_resolved_at).toBeNull();
+    expect(afterTie.initial_draw_participants).toEqual([p1.id, p2.id]);
+    expect(afterTie.initial_draw_prev_picks?.[p1.id]).toBe(12);
+    expect(afterTie.initial_draw_prev_picks?.[p2.id]).toBe(51);
+    expect(afterTie.initial_draw_prev_picks?.[p3.id]).toBe(26);
+
+    // Non-tied p3 cannot pick in tie-break round!
+    await expect(action(p3, "initial_draw_pick", id3)).rejects.toThrow("não precisa retirar carta");
+
+    // Tie-break: p1 gets A♣ (0 -> value 1), p2 gets 2♦ (14 -> value 2) -> 2 BEATS ACE -> p2 WINS!
+    await action(p1, "initial_draw_pick", id3);
+    await action(p2, "initial_draw_pick", id3);
+
+    const resolved = await state(p1, id3);
+    expect(resolved.phase).toBe("initial_draw");
+    expect(resolved.initial_draw_done).toBe(true);
+    expect(resolved.initial_starter_id).toBe(p2.id);
+    expect(resolved.initial_draw_resolved_at).toBeTruthy();
+
+    // Auto-start after 3.5s via pife_sync_room (all 104 cards returned & reshuffled; p2 starts!)
+    await sql.query(
+      "UPDATE public.game_states SET initial_draw_resolved_at = now() - interval '5 seconds' WHERE lobby_id = $1::uuid",
+      [id3],
+    );
+    const playing = await state(p1, id3);
+    expect(playing.phase).toBe("draw");
+    expect(playing.turn_id).toBe(p2.id);
+    expect(playing.top_discard).toBeNull();
+    // 104 total cards: 3 players * 9 cards = 27 dealt + 77 in deck = 104 (zero cards lost!)
+    expect(playing.deck_count).toBe(77);
+    expect(playing.players.every((pl) => pl.card_count === 9)).toBe(true);
+
+    // Next round in the same lobby must NOT repeat initial draw
+    await sql.query(
+      "UPDATE public.game_states SET turn_id = $1::uuid, phase = 'discard' WHERE lobby_id = $2::uuid",
+      [p1.id, id3],
+    );
+    await sql.query(
+      "UPDATE public.lobby_members SET hand = ARRAY[0,1,2,16,17,18,32,33,34,50] WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
+      [id3, p1.id],
+    );
+    await action(p1, "win", id3, { card: 50 });
+    await action(p1, "next_round", id3);
+    const round2 = await state(p1, id3);
+    expect(round2.phase).toBe("draw");
+    expect(round2.round_number).toBe(2);
+    expect(round2.initial_draw_done).toBe(true);
+
+    // 2. Test 6-player full lobby initial draw + AFK auto-pick safety (never stalls!)
+    const id6 = await makeRoom(6, 10, 2, 9);
+    for (let i = 1; i < 6; i++) {
+      await action(players[i]!, "join", id6, { player_name: players[i]!.name });
+    }
+    await action(players[0]!, "start", id6);
+    const draw6 = await state(players[0]!, id6);
+    expect(draw6.phase).toBe("initial_draw");
+    expect(draw6.initial_draw_participants).toHaveLength(6);
+
+    // Simulate AFK (>20s) without anyone clicking -> pife_sync_room auto-picks so lobby never stalls
+    await sql.query(
+      "UPDATE public.game_states SET updated_at = now() - interval '25 seconds' WHERE lobby_id = $1::uuid",
+      [id6],
+    );
+    await sql.query("SELECT public.pife_sync_room($1::uuid)", [id6]);
+    const afterAfk6 = await state(players[0]!, id6);
+    // Either already resolved to a winner or advanced cleanly to tie-break round 2
+    expect(
+      Boolean(afterAfk6.initial_draw_resolved_at) || (afterAfk6.initial_draw_round ?? 1) >= 2,
+    ).toBe(true);
   });
 });

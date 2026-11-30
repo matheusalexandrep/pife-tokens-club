@@ -69,8 +69,12 @@ function Rules() {
           <section>
             <h2 className="text-foreground text-lg mb-3">01 · A mesa</h2>
             <p>
-              De 2 a 6 jogadores, dois baralhos de 52 cartas e nenhum curinga. Cada jogador recebe 9
-              cartas. A primeira vez é sorteada. Não há login: basta colocar seu nome e entrar.
+              De 2 a 6 jogadores, dois baralhos de 52 cartas e nenhum curinga. Antes da primeira
+              partida do lobby, todos participam do <strong>Sorteio inicial</strong> retirando a
+              primeira carta do monte para definir quem começa (Rei é a maior carta e Ás vale 1,
+              sendo a menor; naipes não desempatam). Depois, todas as 104 cartas voltam ao baralho,
+              são embaralhadas e cada jogador recebe 9 cartas. Não há login: basta colocar seu nome
+              e entrar.
             </p>
           </section>
           <section>

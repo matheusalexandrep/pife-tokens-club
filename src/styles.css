@@ -3142,3 +3142,232 @@
     font-size: 9px;
   }
 }
+
+/* ==========================================================================
+   PIFE INITIAL DRAW ("QUEM COMEÇA?") STAGE
+   ========================================================================== */
+
+.initial-draw-stage {
+  max-width: 920px;
+  margin: 10px auto 24px;
+  padding: 26px 24px 28px;
+  border-radius: 22px;
+  background: radial-gradient(ellipse at 50% 20%, #144d35 0%, #0b2d1f 62%, #071d14 100%);
+  border: 2px solid rgba(212, 175, 55, 0.34);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+    0 24px 50px rgba(0, 0, 0, 0.42);
+  text-align: center;
+}
+
+.initial-draw-header {
+  max-width: 620px;
+  margin: 0 auto 20px;
+}
+
+.initial-draw-title {
+  font-size: clamp(26px, 4vw, 34px);
+  font-weight: 700;
+  color: hsl(var(--foreground));
+  margin: 6px 0 8px;
+}
+
+.initial-draw-subtitle {
+  font-size: 14px;
+  color: #d1fae5;
+  line-height: 1.5;
+}
+
+.initial-draw-rule-note {
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: rgba(226, 232, 240, 0.78);
+}
+
+.initial-draw-rule-note strong {
+  color: #fde68a;
+}
+
+.initial-draw-winner-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  max-width: 720px;
+  margin: 0 auto 22px;
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(212, 175, 55, 0.22) 0%, rgba(16, 40, 29, 0.92) 100%);
+  border: 1.5px solid rgba(243, 210, 122, 0.72);
+  box-shadow: 0 0 28px rgba(243, 210, 122, 0.25);
+  animation: initialDrawReveal 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.initial-draw-winner-banner strong {
+  display: block;
+  font-size: 14px;
+  color: #fef3c7;
+}
+
+.initial-draw-winner-banner span {
+  display: block;
+  font-size: 12px;
+  color: rgba(226, 232, 240, 0.82);
+  margin-top: 2px;
+}
+
+.initial-draw-deck-area {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  margin: 12px auto 26px;
+}
+
+.initial-draw-deck-pile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.initial-draw-action-box {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.initial-draw-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 14px;
+  max-width: 840px;
+  margin: 0 auto;
+}
+
+.initial-draw-player-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(7, 20, 14, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+.initial-draw-player-card.is-winner {
+  border-color: #f3d27a;
+  background: linear-gradient(180deg, rgba(212, 175, 55, 0.18) 0%, rgba(10, 26, 19, 0.92) 100%);
+  box-shadow: 0 0 0 2px rgba(243, 210, 122, 0.45), 0 12px 32px rgba(243, 210, 122, 0.28);
+  transform: translateY(-3px);
+}
+
+.initial-draw-player-card.is-tied {
+  border-color: rgba(251, 191, 36, 0.65);
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.18);
+}
+
+.initial-draw-player-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.initial-draw-status {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 2px;
+  padding: 1.5px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.initial-draw-status.tone-waiting {
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+.initial-draw-status.tone-picked {
+  background: rgba(34, 197, 94, 0.18);
+  color: #6ee7b7;
+  border: 1px solid rgba(34, 197, 94, 0.4);
+}
+
+.initial-draw-status.tone-tied {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+}
+
+.initial-draw-status.tone-winner {
+  background: rgba(212, 175, 55, 0.28);
+  color: #fef08a;
+  border: 1px solid rgba(243, 210, 122, 0.78);
+}
+
+.initial-draw-status.tone-out {
+  background: rgba(100, 116, 139, 0.14);
+  color: #94a3b8;
+  border: 1px solid rgba(100, 116, 139, 0.25);
+}
+
+.initial-draw-card-slot {
+  min-height: 116px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.initial-draw-revealed-card {
+  animation: initialDrawReveal 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes initialDrawReveal {
+  0% {
+    opacity: 0;
+    transform: perspective(760px) translateY(-22px) rotateY(105deg) scale(0.86);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(760px) translateY(0) rotateY(0deg) scale(1);
+  }
+}
+
+.initial-draw-card-empty {
+  width: 78px;
+  height: 112px;
+  border-radius: 10px;
+  border: 1.5px dashed rgba(255, 255, 255, 0.2);
+  background: rgba(5, 18, 12, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.34);
+}
+
+@media (max-width: 640px) {
+  .initial-draw-stage {
+    padding: 18px 14px 20px;
+    border-radius: 16px;
+  }
+  .initial-draw-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .initial-draw-player-card {
+    padding: 10px;
+    gap: 10px;
+  }
+}
