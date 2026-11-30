@@ -486,31 +486,32 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     expect(after.players.find((pl) => pl.user_id === active.id)?.hand).not.toContain(34);
   });
 
-  it("waits for turn timer to expire and awards victory to the sole remaining player when the opponent leaves", async () => {
+  it("awards victory to the sole remaining player right after the opponent's 10s return window expires", async () => {
     const p1 = players[0]!;
     const p2 = players[1]!;
     const id = await fullRoom(2, 5, 1, 9);
 
-    // p2 leaves, leaving only p1 in the room
+    // p2 leaves, leaving only p1 in the room; p2 has 10s to return
     await action(p2, "leave", id);
-    await sql.query(
-      "UPDATE public.lobby_members SET left_at = now() - interval '12 seconds' WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
-      [id, p2.id],
-    );
 
-    // Turn timer has NOT expired yet -> match is still playing waiting for the turn timer
-    const mid = await state(p1, id);
-    expect(mid.lobby.status).toBe("playing");
-    expect(mid.winner_id).toBeNull();
-
-    // Now the 30s turn timer expires -> sole remaining player p1 wins the match!
+    // Still inside the 10s return window -> match stays playing (even if turn clock was already old)
     await sql.query(
       "UPDATE public.game_states SET updated_at = now() - interval '35 seconds' WHERE lobby_id = $1::uuid",
       [id],
     );
+    const duringGrace = await state(p1, id);
+    expect(duringGrace.lobby.status).toBe("playing");
+    expect(duringGrace.winner_id).toBeNull();
+
+    // Opponent's 10s return window expires -> sole remaining player p1 wins immediately!
+    await sql.query(
+      "UPDATE public.lobby_members SET left_at = now() - interval '11 seconds' WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
+      [id, p2.id],
+    );
     const fin = await state(p1, id);
     expect(fin.lobby.status).toBe("finished");
     expect(fin.winner_id).toBe(p1.id);
+    expect(fin.players.find((pl) => pl.user_id === p2.id)?.abandoned).toBe(true);
   });
 
   it("closes a lobby automatically after 30s when all players silently disconnect without clicking leave", async () => {

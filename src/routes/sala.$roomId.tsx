@@ -262,7 +262,7 @@ function GameRoom() {
     room.lobby.status === "finished" &&
     !own?.abandoned &&
     (isHost || !hostStillActive) &&
-    room.players.filter((p) => !p.abandoned).length >= 2,
+    room.players.filter((p) => !p.abandoned && !p.left_at).length >= 2,
   );
   const waitingNextMatchCount =
     room?.players.filter((p) => p.waiting_next_match && !p.abandoned).length ?? 0;
@@ -821,6 +821,38 @@ function GameRoom() {
 
   const isRoundEnd = room?.lobby.status === "playing" && room.phase === "round_end";
 
+  const presentMatchPlayers =
+    room?.players.filter(
+      (p) => !p.abandoned && !p.eliminated && !p.waiting_next_match && !p.left_at,
+    ) ?? [];
+  const graceOpponents =
+    room?.players
+      .filter(
+        (p) =>
+          p.user_id !== player?.id &&
+          !p.abandoned &&
+          !p.eliminated &&
+          !p.waiting_next_match &&
+          !p.waiting_next_round &&
+          Boolean(p.left_at),
+      )
+      .map((p) => ({
+        player: p,
+        remaining: leaveReturnRemainingSeconds(p.left_at, nowMs) ?? 0,
+      }))
+      .filter((entry) => entry.remaining >= 0) ?? [];
+  const opponentReturnSeconds =
+    graceOpponents.length > 0 ? Math.max(...graceOpponents.map((e) => e.remaining)) : null;
+  const soleWaitingOpponentReturn = Boolean(
+    room?.lobby.status === "playing" &&
+    !own?.abandoned &&
+    !ownEliminated &&
+    !ownWaiting &&
+    presentMatchPlayers.length === 1 &&
+    presentMatchPlayers[0]?.user_id === player?.id &&
+    graceOpponents.length > 0,
+  );
+
   const turnSoundKey =
     myTurn &&
     room?.lobby.status === "playing" &&
@@ -870,6 +902,7 @@ function GameRoom() {
 
   const countdownTickKey =
     myTurn &&
+    !soleWaitingOpponentReturn &&
     room?.lobby.status === "playing" &&
     room.phase !== "round_end" &&
     !own?.abandoned &&
@@ -891,7 +924,10 @@ function GameRoom() {
   }, [countdownTickKey, seconds, soundOn]);
 
   const autoTimeoutKey =
-    room?.lobby.status === "playing" && room.phase !== "round_end" && seconds === 0
+    !soleWaitingOpponentReturn &&
+    room?.lobby.status === "playing" &&
+    room.phase !== "round_end" &&
+    seconds === 0
       ? `${room.updated_at}:${room.turn_id}`
       : null;
 
@@ -1572,14 +1608,24 @@ function GameRoom() {
                       {busy ? "Preparando…" : "Iniciar nova partida"}
                     </Button>
                   )}
-                  <Button variant="outline" onClick={() => navigate({ to: "/" })}>
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => {
+                      if (room && own && !own.abandoned) {
+                        void action("leave");
+                      } else {
+                        void navigate({ to: "/" });
+                      }
+                    }}
+                  >
                     Voltar ao salão
                     <ArrowLeft />
                   </Button>
                 </div>
                 {!canStartNewMatch &&
                   !own?.abandoned &&
-                  room.players.filter((p) => !p.abandoned).length >= 2 && (
+                  room.players.filter((p) => !p.abandoned && !p.left_at).length >= 2 && (
                     <p className="text-xs text-muted-foreground text-center mt-3">
                       {waitingNextMatchCount > 0
                         ? "Aguardando o anfitrião iniciar a próxima partida com quem estava na fila…"
@@ -1938,6 +1984,7 @@ function GameRoom() {
                   <>
                     <div
                       className={`turn-banner ${
+                        !soleWaitingOpponentReturn &&
                         myTurn &&
                         !own?.abandoned &&
                         !ownEliminated &&
@@ -1945,9 +1992,13 @@ function GameRoom() {
                         seconds > 0 &&
                         seconds <= TURN_CRITICAL_SECONDS
                           ? "is-time-critical"
-                          : myTurn && !own?.abandoned && !ownEliminated && !ownSittingOut
+                          : !soleWaitingOpponentReturn &&
+                              myTurn &&
+                              !own?.abandoned &&
+                              !ownEliminated &&
+                              !ownSittingOut
                             ? "is-my-turn"
-                            : canStealWin
+                            : !soleWaitingOpponentReturn && canStealWin
                               ? "is-urgent"
                               : ""
                       }`}
@@ -1981,15 +2032,17 @@ function GameRoom() {
                                   ? "Próxima rodada"
                                   : ownEliminated
                                     ? "Eliminado"
-                                    : myTurn && seconds > 0 && seconds <= TURN_CRITICAL_SECONDS
-                                      ? `Tempo acabando! (${seconds}s)`
-                                      : readyToWin
-                                        ? "Pronto para bater"
-                                        : canStealWin && !myTurn
-                                          ? "Bata com a lixeira"
-                                          : myTurn
-                                            ? "É a sua vez"
-                                            : "Jogando agora"}
+                                    : soleWaitingOpponentReturn
+                                      ? "Oponente ausente"
+                                      : myTurn && seconds > 0 && seconds <= TURN_CRITICAL_SECONDS
+                                        ? `Tempo acabando! (${seconds}s)`
+                                        : readyToWin
+                                          ? "Pronto para bater"
+                                          : canStealWin && !myTurn
+                                            ? "Bata com a lixeira"
+                                            : myTurn
+                                              ? "É a sua vez"
+                                              : "Jogando agora"}
                           </span>
                           <h2 className="turn-banner-title">
                             {own?.abandoned
@@ -2000,15 +2053,17 @@ function GameRoom() {
                                   ? `${ownName}, você saiu desta rodada.`
                                   : ownEliminated
                                     ? `${ownName}, seus tokens acabaram nesta partida.`
-                                    : readyToWin
-                                      ? `${ownName}, é a sua vez — você já pode bater!`
-                                      : canStealWin && !myTurn
-                                        ? `${ownName}, a lixeira fecha o seu jogo!`
-                                        : myTurn
-                                          ? room.phase === "draw"
-                                            ? `${ownName}, é a sua vez de jogar!`
-                                            : `${ownName}, é a sua vez — faça seu descarte!`
-                                          : `É a vez de ${activePlayerName} jogar!`}
+                                    : soleWaitingOpponentReturn
+                                      ? "Aguardando retorno do oponente…"
+                                      : readyToWin
+                                        ? `${ownName}, é a sua vez — você já pode bater!`
+                                        : canStealWin && !myTurn
+                                          ? `${ownName}, a lixeira fecha o seu jogo!`
+                                          : myTurn
+                                            ? room.phase === "draw"
+                                              ? `${ownName}, é a sua vez de jogar!`
+                                              : `${ownName}, é a sua vez — faça seu descarte!`
+                                            : `É a vez de ${activePlayerName} jogar!`}
                           </h2>
                           <p className="turn-banner-subtitle">
                             {own?.abandoned
@@ -2019,31 +2074,35 @@ function GameRoom() {
                                   ? `Você passou de ${LEAVE_RETURN_GRACE_SECONDS}s fora e entrará automaticamente quando começar a próxima rodada.`
                                   : ownEliminated
                                     ? `Aguardando o encerramento da partida · ${activePlayerName} está na vez.`
-                                    : readyToWin
-                                      ? "Jogo válido completo! Clique em Bater para vencer a rodada."
-                                      : canStealWin && !myTurn
-                                        ? 'Clique em "Bater com lixeira" agora para furar a fila e vencer a rodada.'
-                                        : myTurn
-                                          ? room.phase === "draw"
-                                            ? "Clique em Puxar sobre o monte ou arraste uma carta para sua mão."
-                                            : "Clique em uma carta para descartar, arraste para a mesa ou clique em Bater."
-                                          : room.phase === "draw"
-                                            ? `${activePlayerName} está escolhendo entre comprar do monte ou pegar a lixeira.`
-                                            : `${activePlayerName} comprou uma carta e está escolhendo qual descartar.`}
+                                    : soleWaitingOpponentReturn
+                                      ? `Se o oponente não voltar em ${opponentReturnSeconds ?? 0}s, você vence a partida automaticamente.`
+                                      : readyToWin
+                                        ? "Jogo válido completo! Clique em Bater para vencer a rodada."
+                                        : canStealWin && !myTurn
+                                          ? 'Clique em "Bater com lixeira" agora para furar a fila e vencer a rodada.'
+                                          : myTurn
+                                            ? room.phase === "draw"
+                                              ? "Clique em Puxar sobre o monte ou arraste uma carta para sua mão."
+                                              : "Clique em uma carta para descartar, arraste para a mesa ou clique em Bater."
+                                            : room.phase === "draw"
+                                              ? `${activePlayerName} está escolhendo entre comprar do monte ou pegar a lixeira.`
+                                              : `${activePlayerName} comprou uma carta e está escolhendo qual descartar.`}
                           </p>
                         </div>
                       </div>
                       <span
                         className={`turn-timer-pill ${
-                          seconds <= TURN_CRITICAL_SECONDS
-                            ? "is-critical"
-                            : seconds <= TURN_WARNING_SECONDS
-                              ? "is-warning"
-                              : ""
+                          soleWaitingOpponentReturn
+                            ? "is-warning"
+                            : seconds <= TURN_CRITICAL_SECONDS
+                              ? "is-critical"
+                              : seconds <= TURN_WARNING_SECONDS
+                                ? "is-warning"
+                                : ""
                         }`}
                       >
                         <Clock size={15} />
-                        {seconds}s
+                        {soleWaitingOpponentReturn ? (opponentReturnSeconds ?? 0) : seconds}s
                       </span>
                     </div>
                     {!ownEliminated && !ownSittingOut && (
@@ -2214,7 +2273,7 @@ function GameRoom() {
               {ownWaiting
                 ? "Você sairá da fila de espera para a próxima partida."
                 : room?.lobby.status === "playing"
-                  ? `Ao sair agora, você tem até ${LEAVE_RETURN_GRACE_SECONDS} segundos para retornar. Se não voltar a tempo, suas cartas voltam por baixo do monte, você sai desta rodada e aguarda a próxima. Se ninguém ficar no lobby, a sala é desfeita.`
+                  ? `Ao sair agora, você tem até ${LEAVE_RETURN_GRACE_SECONDS} segundos para retornar. Se não voltar a tempo, suas cartas voltam por baixo do monte (ou o oponente vence se ficar sozinho na sala). Se ninguém ficar no lobby, a sala é desfeita.`
                   : room && room.lobby.player_count <= 1
                     ? "Como não ficará ninguém no lobby, a sala será desfeita imediatamente."
                     : "Você pode voltar ao salão e escolher outra mesa."}

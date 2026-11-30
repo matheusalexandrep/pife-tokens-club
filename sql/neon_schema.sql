@@ -267,9 +267,8 @@ DECLARE
   card integer;
   drawn integer;
   next_uid uuid;
-  present_active_cnt integer;
-  absent_cnt integer;
-  survivor_uid uuid;
+  present_match_cnt integer;
+  in_grace_cnt integer;
 BEGIN
   SELECT * INTO l FROM public.lobbies WHERE id = p_room FOR UPDATE;
   IF l.id IS NULL OR l.status <> 'playing' THEN
@@ -283,48 +282,27 @@ BEGIN
     RETURN false;
   END IF;
 
-  -- If someone left and only 1 active player remains present when turn time expires, award victory to the survivor
-  SELECT count(*) INTO present_active_cnt
+  -- Pause AFK turn timeout while the sole remaining player is waiting for an opponent's 10s return timer
+  SELECT count(*) INTO present_match_cnt
+  FROM public.lobby_members
+  WHERE lobby_id = p_room
+    AND NOT abandoned
+    AND NOT eliminated
+    AND NOT waiting_next_match
+    AND left_at IS NULL;
+
+  SELECT count(*) INTO in_grace_cnt
   FROM public.lobby_members
   WHERE lobby_id = p_room
     AND NOT abandoned
     AND NOT eliminated
     AND NOT waiting_next_match
     AND NOT waiting_next_round
-    AND left_at IS NULL;
+    AND left_at IS NOT NULL
+    AND left_at > now() - interval '10 seconds';
 
-  SELECT count(*) INTO absent_cnt
-  FROM public.lobby_members
-  WHERE lobby_id = p_room
-    AND NOT abandoned
-    AND NOT eliminated
-    AND NOT waiting_next_match
-    AND left_at IS NOT NULL;
-
-  IF present_active_cnt = 1 AND absent_cnt > 0 THEN
-    SELECT user_id INTO survivor_uid
-    FROM public.lobby_members
-    WHERE lobby_id = p_room
-      AND NOT abandoned
-      AND NOT eliminated
-      AND NOT waiting_next_match
-      AND NOT waiting_next_round
-      AND left_at IS NULL
-    ORDER BY seat
-    LIMIT 1;
-
-    UPDATE public.lobbies
-    SET status = 'finished', revision = revision + 1
-    WHERE id = p_room;
-
-    UPDATE public.game_states
-    SET
-      winner_id = survivor_uid,
-      round_winner_id = survivor_uid,
-      updated_at = now()
-    WHERE lobby_id = p_room;
-
-    RETURN true;
+  IF present_match_cnt = 1 AND in_grace_cnt > 0 THEN
+    RETURN false;
   END IF;
 
   SELECT * INTO x FROM public.lobby_members WHERE lobby_id = p_room AND user_id = g.turn_id;
@@ -408,7 +386,10 @@ DECLARE
   next_uid uuid;
   next_host uuid;
   present_cnt integer;
-  active_cnt integer;
+  present_match_cnt integer;
+  in_grace_cnt integer;
+  active_round_cnt integer;
+  survivor_uid uuid;
   changed boolean := false;
 BEGIN
   SELECT * INTO l FROM public.lobbies WHERE id = p_room FOR UPDATE;
@@ -426,82 +407,154 @@ BEGIN
       AND left_at IS NULL
       AND last_seen_at <= now() - interval '20 seconds';
 
-    SELECT count(*) INTO active_cnt
+    -- Process all players whose 10s return grace window has expired
+    FOR x IN
+      SELECT *
+      FROM public.lobby_members
+      WHERE lobby_id = p_room
+        AND left_at IS NOT NULL
+        AND left_at <= now() - interval '10 seconds'
+        AND NOT abandoned
+        AND NOT eliminated
+        AND NOT waiting_next_match
+        AND NOT waiting_next_round
+      ORDER BY seat
+    LOOP
+      IF g.phase <> 'round_end' AND cardinality(x.hand) > 0 THEN
+        SELECT array_agg(v ORDER BY random()) INTO returned_cards
+        FROM unnest(x.hand) v;
+        g.deck := g.deck || coalesce(returned_cards, '{}');
+      END IF;
+
+      UPDATE public.lobby_members
+      SET waiting_next_round = true, hand = '{}', hand_motion = NULL
+      WHERE lobby_id = p_room AND user_id = x.user_id;
+
+      IF g.last_discard_by = x.user_id THEN
+        g.last_discard_by := NULL;
+      END IF;
+
+      IF g.turn_id = x.user_id AND g.phase <> 'round_end' THEN
+        SELECT user_id INTO next_uid
+        FROM public.lobby_members
+        WHERE lobby_id = p_room
+          AND NOT abandoned
+          AND NOT eliminated
+          AND NOT waiting_next_match
+          AND NOT waiting_next_round
+          AND user_id <> x.user_id
+        ORDER BY (seat - x.seat + l.capacity) % l.capacity
+        LIMIT 1;
+        g.turn_id := next_uid;
+        g.phase := 'draw';
+        g.updated_at := now();
+      END IF;
+
+      changed := true;
+    END LOOP;
+
+    IF changed THEN
+      UPDATE public.game_states
+      SET
+        deck = g.deck,
+        last_discard_by = g.last_discard_by,
+        turn_id = g.turn_id,
+        phase = g.phase,
+        round_winner_id = g.round_winner_id,
+        updated_at = g.updated_at
+      WHERE lobby_id = p_room;
+
+      UPDATE public.lobbies
+      SET revision = revision + 1
+      WHERE id = p_room;
+    END IF;
+
+    -- Count match players physically present vs. opponents still inside their 10s return grace window
+    SELECT count(*) INTO present_match_cnt
+    FROM public.lobby_members
+    WHERE lobby_id = p_room
+      AND NOT abandoned
+      AND NOT eliminated
+      AND NOT waiting_next_match
+      AND left_at IS NULL;
+
+    SELECT count(*) INTO in_grace_cnt
     FROM public.lobby_members
     WHERE lobby_id = p_room
       AND NOT abandoned
       AND NOT eliminated
       AND NOT waiting_next_match
       AND NOT waiting_next_round
-      AND left_at IS NULL;
+      AND left_at IS NOT NULL
+      AND left_at > now() - interval '10 seconds';
 
-    -- Only move >10s leavers to waiting_next_round immediately when 2+ players remain present;
-    -- when only 1 player remains, wait for the turn timer (30s) to expire and award them the win.
-    IF active_cnt >= 2 THEN
-      FOR x IN
-        SELECT *
+    IF present_match_cnt = 1 AND in_grace_cnt = 0 THEN
+      -- Sole player remaining in the room after all opponents' return timers expired -> award match victory!
+      SELECT user_id INTO survivor_uid
+      FROM public.lobby_members
+      WHERE lobby_id = p_room
+        AND NOT abandoned
+        AND NOT eliminated
+        AND NOT waiting_next_match
+        AND left_at IS NULL
+      ORDER BY seat
+      LIMIT 1;
+
+      UPDATE public.lobby_members
+      SET abandoned = true, left_at = NULL
+      WHERE lobby_id = p_room
+        AND left_at IS NOT NULL
+        AND left_at <= now() - interval '10 seconds';
+
+      UPDATE public.lobbies
+      SET status = 'finished', revision = revision + 1
+      WHERE id = p_room;
+
+      UPDATE public.game_states
+      SET
+        winner_id = survivor_uid,
+        round_winner_id = survivor_uid,
+        updated_at = now()
+      WHERE lobby_id = p_room;
+
+      l.status := 'finished';
+    ELSIF present_match_cnt >= 2 AND in_grace_cnt = 0 AND g.phase <> 'round_end' THEN
+      -- If everyone else in the current round expired but another present player is waiting_next_round, deal the next round
+      SELECT count(*) INTO active_round_cnt
+      FROM public.lobby_members
+      WHERE lobby_id = p_room
+        AND NOT abandoned
+        AND NOT eliminated
+        AND NOT waiting_next_match
+        AND NOT waiting_next_round
+        AND left_at IS NULL;
+
+      IF active_round_cnt = 1 THEN
+        SELECT user_id INTO survivor_uid
         FROM public.lobby_members
         WHERE lobby_id = p_room
-          AND left_at IS NOT NULL
-          AND left_at <= now() - interval '10 seconds'
           AND NOT abandoned
           AND NOT eliminated
           AND NOT waiting_next_match
           AND NOT waiting_next_round
+          AND left_at IS NULL
         ORDER BY seat
-      LOOP
-        IF g.phase <> 'round_end' AND cardinality(x.hand) > 0 THEN
-          SELECT array_agg(v ORDER BY random()) INTO returned_cards
-          FROM unnest(x.hand) v;
-          g.deck := g.deck || coalesce(returned_cards, '{}');
-        END IF;
+        LIMIT 1;
 
-        UPDATE public.lobby_members
-        SET waiting_next_round = true, hand = '{}'
-        WHERE lobby_id = p_room AND user_id = x.user_id;
-
-        IF g.last_discard_by = x.user_id THEN
-          g.last_discard_by := NULL;
-        END IF;
-
-        IF g.turn_id = x.user_id AND g.phase <> 'round_end' THEN
-          SELECT user_id INTO next_uid
-          FROM public.lobby_members
-          WHERE lobby_id = p_room
-            AND NOT abandoned
-            AND NOT eliminated
-            AND NOT waiting_next_match
-            AND NOT waiting_next_round
-            AND user_id <> x.user_id
-          ORDER BY (seat - x.seat + l.capacity) % l.capacity
-          LIMIT 1;
-          g.turn_id := next_uid;
-          g.phase := 'draw';
-          g.updated_at := now();
-        END IF;
-
-        changed := true;
-      END LOOP;
-
-      IF changed THEN
-        UPDATE public.game_states
-        SET
-          deck = g.deck,
-          last_discard_by = g.last_discard_by,
-          turn_id = g.turn_id,
-          phase = g.phase,
-          round_winner_id = g.round_winner_id,
-          updated_at = g.updated_at
-        WHERE lobby_id = p_room;
-
+        PERFORM public.pife_deal_round(p_room, g.round_number + 1, survivor_uid);
         UPDATE public.lobbies
         SET revision = revision + 1
         WHERE id = p_room;
       END IF;
     END IF;
 
-    -- Automatically execute AFK turn timeout (or sole-survivor win) on the server once 30s have elapsed
-    IF g.phase <> 'round_end' AND g.turn_id IS NOT NULL AND g.updated_at <= now() - interval '30 seconds' THEN
+    -- Automatically execute AFK turn timeout on the server once 30s have elapsed (unless waiting alone for opponent's 10s return)
+    IF l.status = 'playing'
+      AND NOT (present_match_cnt = 1 AND in_grace_cnt > 0)
+      AND g.phase <> 'round_end'
+      AND g.turn_id IS NOT NULL
+      AND g.updated_at <= now() - interval '30 seconds'
+    THEN
       PERFORM public.pife_apply_turn_timeout(p_room);
     END IF;
   ELSIF l.status IN ('waiting', 'finished') THEN
@@ -800,6 +853,12 @@ BEGIN
           UPDATE public.lobbies
           SET player_count = new_count, empty_since = NULL, revision = revision + 1
           WHERE id = v_room;
+
+          IF l.status = 'playing' AND g.lobby_id IS NOT NULL AND g.updated_at <= now() - interval '25 seconds' THEN
+            UPDATE public.game_states
+            SET updated_at = now()
+            WHERE lobby_id = v_room;
+          END IF;
         ELSIF length(v_name) BETWEEN 2 AND 24 AND v_name <> p.player_name THEN
           UPDATE public.lobby_members
           SET player_name = v_name, last_seen_at = now()
@@ -1372,6 +1431,11 @@ BEGIN
     UPDATE public.lobbies
     SET player_count = present_cnt, empty_since = NULL, revision = revision + 1
     WHERE id = p_room;
+
+    UPDATE public.game_states
+    SET updated_at = now()
+    WHERE lobby_id = p_room
+      AND updated_at <= now() - interval '25 seconds';
   ELSIF m.last_seen_at < now() - interval '5 seconds' THEN
     UPDATE public.lobby_members
     SET last_seen_at = now()
