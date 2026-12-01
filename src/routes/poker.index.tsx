@@ -1,4 +1,4 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { queryOptions, useSuspenseQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useState, type FormEvent } from "react";
@@ -17,7 +17,6 @@ import {
   Lock,
   UserRound,
   Check,
-  ArrowLeft,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -138,16 +137,6 @@ function PokerLobbyPage() {
 
   return (
     <AppShell title="Poker">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <Link
-          to="/"
-          className="inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft size={14} />
-          Voltar à seleção de jogos
-        </Link>
-      </div>
-
       <section className="hero-band poker-hero-band">
         <img
           className="hero-image"
