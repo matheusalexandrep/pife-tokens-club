@@ -77,6 +77,18 @@ export type Player = {
   card_count: number;
 };
 
+export type GameActionEventType =
+  "card_drawn_from_deck" | "card_drawn_from_discard" | "card_discarded";
+
+export type GameActionEvent = {
+  id: number;
+  type: GameActionEventType;
+  player_id: string;
+  player_name: string;
+  card: number | null;
+  created_at: string;
+};
+
 export type Room = {
   lobby: Lobby;
   invite: string | null;
@@ -98,6 +110,7 @@ export type Room = {
   initial_draw_resolved_at?: string | null;
   winner_id: string | null;
   revealed: number[][];
+  action_log?: GameActionEvent[];
   updated_at: string;
   server_now?: string;
   players: Player[];
@@ -161,6 +174,48 @@ export function cardInfo(id: number) {
     symbol: ["♣", "♦", "♥", "♠"][suit] ?? "♣",
     red: suit === 1 || suit === 2,
   };
+}
+
+const RANK_FULL_NAMES: Record<number, string> = {
+  1: "Ás",
+  11: "Valete",
+  12: "Dama",
+  13: "Rei",
+};
+
+const SUIT_FULL_NAMES = ["Paus", "Ouros", "Copas", "Espadas"] as const;
+
+export function cardFullName(id: number) {
+  const info = cardInfo(id);
+  const rankName = RANK_FULL_NAMES[info.value] ?? String(info.value);
+  const suitName = SUIT_FULL_NAMES[info.suit] ?? "Paus";
+  const article: "o" | "a" = info.value === 12 ? "a" : "o";
+  const name = `${rankName} de ${suitName}`;
+  return {
+    ...info,
+    rankName,
+    suitName,
+    article,
+    name,
+    withArticle: `${article} ${name}`,
+  };
+}
+
+export function formatGameActionMessage(event: GameActionEvent): string {
+  const name = event.player_name?.trim() || "Jogador";
+  if (event.type === "card_drawn_from_deck") {
+    return `${name} comprou uma carta do monte.`;
+  }
+  if (event.type === "card_drawn_from_discard") {
+    if (typeof event.card === "number" && Number.isFinite(event.card)) {
+      return `${name} pegou ${cardFullName(event.card).withArticle} da lixeira.`;
+    }
+    return `${name} pegou uma carta da lixeira.`;
+  }
+  if (typeof event.card === "number" && Number.isFinite(event.card)) {
+    return `${name} descartou ${cardFullName(event.card).withArticle}.`;
+  }
+  return `${name} descartou uma carta.`;
 }
 
 export function orderCards(cards: number[]) {

@@ -77,7 +77,9 @@ CREATE TABLE IF NOT EXISTS public.game_states (
   initial_draw_resolved_at timestamptz,
   winner_id uuid,
   updated_at timestamptz NOT NULL DEFAULT now(),
-  revealed jsonb NOT NULL DEFAULT '[]'
+  revealed jsonb NOT NULL DEFAULT '[]',
+  action_seq bigint NOT NULL DEFAULT 0,
+  action_log jsonb NOT NULL DEFAULT '[]'::jsonb
 );
 
 ALTER TABLE public.game_states
@@ -109,6 +111,12 @@ ALTER TABLE public.game_states
 
 ALTER TABLE public.game_states
   ADD COLUMN IF NOT EXISTS initial_draw_resolved_at timestamptz;
+
+ALTER TABLE public.game_states
+  ADD COLUMN IF NOT EXISTS action_seq bigint NOT NULL DEFAULT 0;
+
+ALTER TABLE public.game_states
+  ADD COLUMN IF NOT EXISTS action_log jsonb NOT NULL DEFAULT '[]'::jsonb;
 
 DO $$
 BEGIN
@@ -392,6 +400,65 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.pife_record_action_event(
+  p_room uuid,
+  p_type text,
+  p_player_id uuid,
+  p_player_name text,
+  p_card integer DEFAULT NULL
+)
+RETURNS void
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_seq bigint;
+  v_card integer;
+  v_entry jsonb;
+  v_log jsonb;
+BEGIN
+  IF p_room IS NULL OR p_player_id IS NULL THEN
+    RETURN;
+  END IF;
+  IF p_type NOT IN ('card_drawn_from_deck', 'card_drawn_from_discard', 'card_discarded') THEN
+    RETURN;
+  END IF;
+
+  -- Privacy guarantee: never persist or reveal card identity for closed deck draws
+  v_card := CASE WHEN p_type = 'card_drawn_from_deck' THEN NULL ELSE p_card END;
+
+  UPDATE public.game_states
+  SET action_seq = action_seq + 1
+  WHERE lobby_id = p_room
+  RETURNING action_seq, action_log INTO v_seq, v_log;
+
+  IF v_seq IS NULL THEN
+    RETURN;
+  END IF;
+
+  v_entry := jsonb_build_object(
+    'id', v_seq,
+    'type', p_type,
+    'player_id', p_player_id,
+    'player_name', coalesce(nullif(trim(coalesce(p_player_name, '')), ''), 'Jogador'),
+    'card', v_card,
+    'created_at', now()
+  );
+
+  SELECT coalesce(jsonb_agg(e ORDER BY (e->>'id')::bigint ASC), '[]'::jsonb)
+  INTO v_log
+  FROM (
+    SELECT elem AS e
+    FROM jsonb_array_elements(coalesce(v_log, '[]'::jsonb) || jsonb_build_array(v_entry)) AS elem
+    ORDER BY (elem->>'id')::bigint DESC
+    LIMIT 20
+  ) recent;
+
+  UPDATE public.game_states
+  SET action_log = v_log
+  WHERE lobby_id = p_room;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION public.pife_apply_turn_timeout(p_room uuid)
 RETURNS boolean
 LANGUAGE plpgsql
@@ -452,6 +519,7 @@ BEGIN
   h := x.hand;
   d := g.discard;
   card := NULL;
+  drawn := NULL;
 
   IF cardinality(h) > 0 THEN
     card := public.pife_pick_unmatched_card(h);
@@ -506,6 +574,26 @@ BEGIN
     last_drawn_card = NULL,
     updated_at = now()
   WHERE lobby_id = p_room;
+
+  IF drawn IS NOT NULL THEN
+    PERFORM public.pife_record_action_event(
+      p_room,
+      'card_drawn_from_deck',
+      g.turn_id,
+      x.player_name,
+      NULL
+    );
+  END IF;
+
+  IF card IS NOT NULL THEN
+    PERFORM public.pife_record_action_event(
+      p_room,
+      'card_discarded',
+      g.turn_id,
+      x.player_name,
+      card
+    );
+  END IF;
 
   UPDATE public.lobbies
   SET revision = revision + 1
@@ -1155,9 +1243,11 @@ BEGIN
         initial_draw_resolved_at = NULL,
         winner_id = NULL,
         revealed = '[]'::jsonb,
+        action_log = '[]'::jsonb,
         updated_at = now()
       WHERE lobby_id = v_room;
     ELSE
+      UPDATE public.game_states SET action_log = '[]'::jsonb WHERE lobby_id = v_room;
       PERFORM public.pife_deal_round(v_room, 1, g.initial_starter_id);
     END IF;
 
@@ -1223,7 +1313,7 @@ BEGIN
 
     IF cnt >= 2 THEN
       PERFORM public.pife_deal_round(v_room, 1, NULL);
-      UPDATE public.game_states SET winner_id = NULL WHERE lobby_id = v_room;
+      UPDATE public.game_states SET winner_id = NULL, action_log = '[]'::jsonb WHERE lobby_id = v_room;
       UPDATE public.lobbies
       SET
         status = 'playing',
@@ -1244,6 +1334,7 @@ BEGIN
         last_discard_by = NULL,
         winner_id = NULL,
         revealed = '[]'::jsonb,
+        action_log = '[]'::jsonb,
         updated_at = now()
       WHERE lobby_id = v_room;
       UPDATE public.lobbies
@@ -1500,6 +1591,22 @@ BEGIN
       WHERE lobby_id = v_room;
       UPDATE public.lobbies SET revision = revision + 1 WHERE id = v_room;
     END IF;
+    PERFORM public.pife_record_action_event(
+      v_room,
+      'card_drawn_from_discard',
+      p_player_id,
+      p.player_name,
+      candidate_card
+    );
+    IF discard_card IS NOT NULL THEN
+      PERFORM public.pife_record_action_event(
+        v_room,
+        'card_discarded',
+        p_player_id,
+        p.player_name,
+        discard_card
+      );
+    END IF;
     RETURN v_room;
   END IF;
 
@@ -1552,6 +1659,23 @@ BEGIN
       last_drawn_card = CASE WHEN v_action = 'draw' AND first_turn_extra_draw THEN card ELSE NULL END,
       updated_at = now()
     WHERE lobby_id = v_room;
+    IF v_action = 'pickup' THEN
+      PERFORM public.pife_record_action_event(
+        v_room,
+        'card_drawn_from_discard',
+        p_player_id,
+        p.player_name,
+        card
+      );
+    ELSE
+      PERFORM public.pife_record_action_event(
+        v_room,
+        'card_drawn_from_deck',
+        p_player_id,
+        p.player_name,
+        NULL
+      );
+    END IF;
   ELSIF v_action = 'win' THEN
     card := (p_payload->>'card')::int;
     h := p.hand;
@@ -1661,6 +1785,15 @@ BEGIN
       WHERE lobby_id = v_room;
       UPDATE public.lobbies SET revision = revision + 1 WHERE id = v_room;
     END IF;
+    IF discard_card IS NOT NULL THEN
+      PERFORM public.pife_record_action_event(
+        v_room,
+        'card_discarded',
+        p_player_id,
+        p.player_name,
+        discard_card
+      );
+    END IF;
     RETURN v_room;
   ELSIF v_action = 'discard' THEN
     IF g.phase <> 'discard' THEN
@@ -1712,6 +1845,13 @@ BEGIN
         updated_at = now()
       WHERE lobby_id = v_room;
     END IF;
+    PERFORM public.pife_record_action_event(
+      v_room,
+      'card_discarded',
+      p_player_id,
+      p.player_name,
+      card
+    );
   ELSE
     RAISE EXCEPTION 'Ação inválida.';
   END IF;
@@ -1795,6 +1935,7 @@ BEGIN
     'initial_draw_resolved_at', g.initial_draw_resolved_at,
     'winner_id', g.winner_id,
     'revealed', g.revealed,
+    'action_log', coalesce(g.action_log, '[]'::jsonb),
     'updated_at', g.updated_at,
     'server_now', now(),
     'players', (

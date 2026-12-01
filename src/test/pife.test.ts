@@ -3,8 +3,10 @@ import {
   buildOrderedTableSeats,
   canWinHand,
   canWinWithDiscard,
+  cardFullName,
   cardInfo,
   EMPTY_LOBBY_TTL_SECONDS,
+  formatGameActionMessage,
   getTableSeatPositions,
   isLobbyVisible,
   isValidMeld,
@@ -209,5 +211,55 @@ describe("Adaptive oval table seat layout", () => {
     expect(ordered).toHaveLength(3);
     expect(ordered.map((s) => s.player?.user_id)).toEqual(["u1", "u2", "u0"]);
     expect(ordered[0]?.position).toEqual({ left: 50, top: 98 });
+  });
+});
+
+describe("Real-time action notification formatting & privacy", () => {
+  it("formats Portuguese card names and gender articles accurately across both decks", () => {
+    // Suit 0=Paus, 1=Ouros, 2=Copas, 3=Espadas; value 1..13 -> id = suit * 13 + (value - 1)
+    expect(cardFullName(2 * 13 + 6).withArticle).toBe("o 7 de Copas");
+    expect(cardFullName(3 * 13 + 12).withArticle).toBe("o Rei de Espadas");
+    expect(cardFullName(1 * 13 + 0).withArticle).toBe("o Ás de Ouros");
+    expect(cardFullName(0 * 13 + 4).withArticle).toBe("o 5 de Paus");
+    expect(cardFullName(2 * 13 + 11).withArticle).toBe("a Dama de Copas");
+    expect(cardFullName(1 * 13 + 10).withArticle).toBe("o Valete de Ouros");
+    // Second deck copy (offset +52) formats identically
+    expect(cardFullName(52 + 2 * 13 + 11).withArticle).toBe("a Dama de Copas");
+  });
+
+  it("formats action messages and never leaks card identity for closed deck draws", () => {
+    expect(
+      formatGameActionMessage({
+        id: 1,
+        type: "card_drawn_from_deck",
+        player_id: "u1",
+        player_name: "Matheus",
+        // Even if a card id were accidentally supplied, deck draw must never reveal it
+        card: 2 * 13 + 6,
+        created_at: new Date().toISOString(),
+      }),
+    ).toBe("Matheus comprou uma carta do monte.");
+
+    expect(
+      formatGameActionMessage({
+        id: 2,
+        type: "card_drawn_from_discard",
+        player_id: "u2",
+        player_name: "João",
+        card: 3 * 13 + 12,
+        created_at: new Date().toISOString(),
+      }),
+    ).toBe("João pegou o Rei de Espadas da lixeira.");
+
+    expect(
+      formatGameActionMessage({
+        id: 3,
+        type: "card_discarded",
+        player_id: "u3",
+        player_name: "Pedro",
+        card: 2 * 13 + 11,
+        created_at: new Date().toISOString(),
+      }),
+    ).toBe("Pedro descartou a Dama de Copas.");
   });
 });

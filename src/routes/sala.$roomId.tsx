@@ -30,6 +30,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { AppShell } from "@/components/pife/app-shell";
+import { PifeActionHistory, PifeActionToasts } from "@/components/pife/action-feed";
 import { usePlayer } from "@/components/pife/player-context";
 import { CardBack3D, PlayingCard } from "@/components/pife/playing-card";
 import { useLobbyUpdates } from "@/components/pife/realtime";
@@ -1777,6 +1778,9 @@ function GameRoom() {
                     </p>
                   )}
                 </div>
+                {(room.action_log?.length ?? 0) > 0 && (
+                  <PifeActionHistory events={room.action_log ?? []} currentPlayerId={player?.id} />
+                )}
               </>
             ) : isInitialDraw ? (
               <section className="initial-draw-stage" aria-label="Sorteio inicial">
@@ -2238,6 +2242,10 @@ function GameRoom() {
                 </div>
                 {room.lobby.status === "playing" && (
                   <>
+                    <PifeActionHistory
+                      events={room.action_log ?? []}
+                      currentPlayerId={player?.id}
+                    />
                     <div
                       className={`turn-banner ${
                         !soleWaitingOpponentReturn &&
@@ -2449,6 +2457,14 @@ function GameRoom() {
             )}
           </>
         )
+      )}
+
+      {room && (
+        <PifeActionToasts
+          roomId={room.lobby.id}
+          events={room.action_log ?? []}
+          active={room.lobby.status === "playing" && room.phase !== "initial_draw"}
+        />
       )}
 
       {turnAlert && (

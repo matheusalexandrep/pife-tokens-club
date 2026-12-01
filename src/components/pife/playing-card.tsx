@@ -79,7 +79,7 @@ const PIP_LAYOUTS: Record<number, readonly PipCoord[]> = {
   ],
 };
 
-function SuitGlyph({ suit, className = "" }: { suit: number; className?: string }) {
+export function SuitGlyph({ suit, className = "" }: { suit: number; className?: string }) {
   // 0 = Paus (♣), 1 = Ouros (♦), 2 = Copas (♥), 3 = Espadas (♠)
   return (
     <svg

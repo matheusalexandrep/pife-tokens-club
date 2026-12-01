@@ -810,4 +810,89 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     ])) as Array<{ id: string }>;
     expect(remaining).toHaveLength(0);
   });
+
+  it("records server-validated action_log events (deck draw private, discard & pickup public) isolated per lobby", async () => {
+    const p1 = players[0]!;
+    const p2 = players[1]!;
+    const p3 = players[2]!;
+    const p4 = players[3]!;
+
+    // Lobby A
+    const roomA = await makeRoom(2, 10, 2, 9);
+    await action(p2, "join", roomA, { player_name: p2.name });
+    await action(p1, "start", roomA);
+    await completeInitialDraw(roomA, [p1, p2]);
+
+    // Lobby B (separate match — must never receive Lobby A events)
+    const roomB = await action(p3, "create", undefined, {
+      name: `Sala B ${Date.now()}`,
+      capacity: 2,
+      match_tokens: 10,
+      loss_penalty: 2,
+      win_cards: 9,
+      private: false,
+      player_name: p3.name,
+    });
+    rooms.push(roomB);
+    await action(p4, "join", roomB, { player_name: p4.name });
+    await action(p3, "start", roomB);
+    await completeInitialDraw(roomB, [p3, p4]);
+
+    const initialA = await state(p1, roomA);
+    expect(initialA.action_log ?? []).toHaveLength(0);
+
+    const starter = initialA.turn_id === p1.id ? p1 : p2;
+    const other = starter.id === p1.id ? p2 : p1;
+
+    // 1. Draw from closed deck -> card_drawn_from_deck MUST have card === null for both players!
+    await action(starter, "draw", roomA);
+    const afterDrawOther = await state(other, roomA);
+    const afterDrawStarter = await state(starter, roomA);
+    expect(afterDrawOther.action_log).toHaveLength(1);
+    expect(afterDrawOther.action_log?.[0]).toMatchObject({
+      type: "card_drawn_from_deck",
+      player_id: starter.id,
+      player_name: starter.name,
+      card: null,
+    });
+    expect(afterDrawStarter.action_log?.[0]?.card).toBeNull();
+
+    // 2. Discard a different card (not last_drawn_card) -> card_discarded with public card id
+    const starterHand =
+      afterDrawStarter.players.find((pl) => pl.user_id === starter.id)?.hand ?? [];
+    const cardToDiscard =
+      starterHand.find((c) => c !== afterDrawStarter.last_drawn_card) ?? starterHand[0]!;
+    await action(starter, "discard", roomA, { card: cardToDiscard });
+
+    const afterDiscard = await state(other, roomA);
+    expect(afterDiscard.action_log).toHaveLength(2);
+    expect(afterDiscard.action_log?.[1]).toMatchObject({
+      type: "card_discarded",
+      player_id: starter.id,
+      player_name: starter.name,
+      card: cardToDiscard,
+    });
+    expect((afterDiscard.action_log?.[1]?.id ?? 0) > (afterDiscard.action_log?.[0]?.id ?? 0)).toBe(
+      true,
+    );
+
+    // 3. Opponent picks up top discard -> card_drawn_from_discard with exact public card id
+    await action(other, "pickup", roomA);
+    const afterPickup = await state(starter, roomA);
+    expect(afterPickup.action_log).toHaveLength(3);
+    expect(afterPickup.action_log?.[2]).toMatchObject({
+      type: "card_drawn_from_discard",
+      player_id: other.id,
+      player_name: other.name,
+      card: cardToDiscard,
+    });
+
+    // Unique monotonic event IDs (prevents duplicate notifications)
+    const ids = (afterPickup.action_log ?? []).map((e) => e.id);
+    expect(new Set(ids).size).toBe(3);
+
+    // Lobby B must remain completely isolated with zero events from Lobby A
+    const stateB = await state(p3, roomB);
+    expect(stateB.action_log ?? []).toHaveLength(0);
+  });
 });

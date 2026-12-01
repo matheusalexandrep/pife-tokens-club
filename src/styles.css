@@ -3371,3 +3371,332 @@
     gap: 10px;
   }
 }
+
+/* ===== Pife Real-Time Action Notifications & Recent History ===== */
+.pife-action-toast-stack {
+  position: fixed;
+  top: 74px;
+  right: 18px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  width: min(340px, calc(100vw - 24px));
+  pointer-events: none;
+}
+
+@keyframes pifeActionIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(20px, -6px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes pifeActionOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(18px, -4px, 0) scale(0.96);
+  }
+}
+
+.pife-action-toast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: color-mix(in oklch, var(--background) 90%, var(--card));
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 12px 28px oklch(0.04 0.01 160 / 0.52);
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--foreground);
+  animation: pifeActionIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pife-action-toast.is-exiting {
+  animation: pifeActionOut 0.32s cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.pife-action-toast.tone-deck {
+  border-left-color: var(--primary);
+}
+
+.pife-action-toast.tone-pickup {
+  border-left-color: var(--gold);
+}
+
+.pife-action-toast.tone-discard {
+  border-left-color: color-mix(in oklch, var(--destructive) 85%, var(--gold));
+}
+
+.pife-action-icon {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+}
+
+.pife-action-icon.tone-deck {
+  background: color-mix(in oklch, var(--primary) 16%, transparent);
+  color: var(--primary);
+  border-color: color-mix(in oklch, var(--primary) 35%, transparent);
+}
+
+.pife-action-icon.tone-pickup {
+  background: color-mix(in oklch, var(--gold) 16%, transparent);
+  color: var(--gold);
+  border-color: color-mix(in oklch, var(--gold) 38%, transparent);
+}
+
+.pife-action-icon.tone-discard {
+  background: color-mix(in oklch, var(--destructive) 16%, transparent);
+  color: color-mix(in oklch, var(--destructive) 88%, #ff9999);
+  border-color: color-mix(in oklch, var(--destructive) 36%, transparent);
+}
+
+.pife-action-avatar {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: var(--secondary);
+  border: 1px solid var(--border);
+  color: var(--foreground);
+}
+
+.pife-action-avatar.is-sm {
+  width: 22px;
+  height: 22px;
+  font-size: 9.5px;
+}
+
+.pife-action-avatar.is-xs {
+  width: 20px;
+  height: 20px;
+  font-size: 9px;
+}
+
+.pife-action-text {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.pife-action-card-chip {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #fbfaf7;
+  border: 1px solid #d7d3c9;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+}
+
+.pife-action-card-chip.is-red {
+  color: #c81e2b;
+}
+
+.pife-action-card-chip.is-black {
+  color: #141920;
+}
+
+.pife-action-card-suit {
+  width: 11px;
+  height: 11px;
+  display: block;
+}
+
+.pife-action-history {
+  max-width: 780px;
+  margin: 12px auto 0;
+  border-radius: 13px;
+  background: color-mix(in oklch, var(--card) 82%, var(--background));
+  border: 1px solid var(--border);
+  overflow: hidden;
+  box-shadow: 0 6px 18px oklch(0.04 0.01 160 / 0.26);
+}
+
+.pife-action-history-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  min-height: 40px;
+}
+
+.pife-action-history-latest {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  font-size: 12px;
+  color: var(--foreground);
+}
+
+.pife-action-latest-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.pife-action-empty {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+.pife-action-history-toggle {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: color-mix(in oklch, var(--secondary) 75%, transparent);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    border-color 0.15s;
+}
+
+.pife-action-history-toggle:hover:not(:disabled),
+.pife-action-history-toggle.is-open {
+  color: var(--foreground);
+  border-color: color-mix(in oklch, var(--primary) 45%, var(--border));
+  background: color-mix(in oklch, var(--primary) 12%, var(--secondary));
+}
+
+.pife-action-history-toggle:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.pife-action-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--primary) 22%, transparent);
+  color: var(--primary);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.pife-action-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px 10px 8px;
+  border-top: 1px solid var(--border);
+  max-height: 184px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: color-mix(in oklch, var(--background) 55%, transparent);
+}
+
+.pife-action-history-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: color-mix(in oklch, var(--foreground) 90%, var(--muted-foreground));
+  background: color-mix(in oklch, var(--card) 55%, transparent);
+  border: 1px solid transparent;
+}
+
+.pife-action-history-item.is-self {
+  border-color: color-mix(in oklch, var(--gold) 24%, transparent);
+}
+
+.pife-action-history-msg {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pife-action-tag {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 999px;
+}
+
+.pife-action-tag.tone-deck {
+  background: color-mix(in oklch, var(--primary) 14%, transparent);
+  color: var(--primary);
+}
+
+.pife-action-tag.tone-pickup {
+  background: color-mix(in oklch, var(--gold) 15%, transparent);
+  color: var(--gold);
+}
+
+.pife-action-tag.tone-discard {
+  background: color-mix(in oklch, var(--destructive) 15%, transparent);
+  color: color-mix(in oklch, var(--destructive) 88%, #ff9999);
+}
+
+@media (max-width: 640px) {
+  .pife-action-toast-stack {
+    top: 64px;
+    right: 10px;
+    width: min(300px, calc(100vw - 20px));
+  }
+  .pife-action-toast {
+    padding: 7px 10px;
+    font-size: 11.5px;
+  }
+  .pife-action-tag {
+    display: none;
+  }
+}
