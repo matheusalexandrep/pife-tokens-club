@@ -1,12 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  ArrowUpFromLine,
-  ChevronDown,
-  ChevronUp,
-  History,
-  Layers,
-  RectangleVertical,
-} from "lucide-react";
+import { ArrowUpFromLine, History, Layers, RectangleVertical } from "lucide-react";
 import { SuitGlyph } from "@/components/pife/playing-card";
 import {
   cardFullName,
@@ -19,7 +12,7 @@ import {
 const TOAST_VISIBLE_MS = 4400;
 const TOAST_EXIT_MS = 320;
 const MAX_VISIBLE_TOASTS = 3;
-const MAX_HISTORY_ITEMS = 15;
+const MAX_HISTORY_ITEMS = 6;
 
 type LiveToast = {
   event: GameActionEvent;
@@ -191,55 +184,24 @@ export function PifeActionHistory({
   events: GameActionEvent[];
   currentPlayerId?: string | null | undefined;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const recentDesc = [...events].slice(-MAX_HISTORY_ITEMS).reverse();
-  const latest = recentDesc[0] ?? null;
 
   return (
-    <section className="pife-action-history" aria-label="Histórico de ações recentes">
-      <div className="pife-action-history-bar">
-        <div className="pife-action-history-latest">
-          {latest ? (
-            (() => {
-              const { tone, Icon } = actionMeta(latest.type);
-              return (
-                <>
-                  <span className={`pife-action-icon tone-${tone}`} aria-hidden="true">
-                    <Icon size={13} />
-                  </span>
-                  <span className="pife-action-avatar is-sm" aria-hidden="true">
-                    {playerInitials(latest.player_name)}
-                  </span>
-                  <span className="pife-action-latest-text">{formatGameActionMessage(latest)}</span>
-                  <PublicCardChip event={latest} />
-                </>
-              );
-            })()
-          ) : (
-            <span className="pife-action-empty">
-              <History size={13} />
-              As ações da partida aparecerão aqui em tempo real.
-            </span>
-          )}
-        </div>
-        <button
-          type="button"
-          className={`pife-action-history-toggle ${expanded ? "is-open" : ""}`}
-          onClick={() => setExpanded((v) => !v)}
-          disabled={recentDesc.length === 0}
-          aria-expanded={expanded}
-        >
+    <section className="pife-action-history" aria-label="Histórico das últimas 6 jogadas">
+      <div className="pife-action-history-header">
+        <span className="pife-action-history-title">
           <History size={13} />
-          <span>Histórico</span>
-          {recentDesc.length > 0 && <span className="pife-action-count">{recentDesc.length}</span>}
-          {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-        </button>
+          Últimas jogadas
+        </span>
+        <span className="pife-action-count">
+          {recentDesc.length}/{MAX_HISTORY_ITEMS}
+        </span>
       </div>
 
-      {expanded && recentDesc.length > 0 && (
+      {recentDesc.length > 0 ? (
         <ul className="pife-action-history-list">
           {recentDesc.map((event) => {
-            const { tone, label, Icon } = actionMeta(event.type);
+            const { tone, Icon } = actionMeta(event.type);
             const isSelf = Boolean(currentPlayerId && event.player_id === currentPlayerId);
             return (
               <li
@@ -254,11 +216,14 @@ export function PifeActionHistory({
                 </span>
                 <span className="pife-action-history-msg">{formatGameActionMessage(event)}</span>
                 <PublicCardChip event={event} />
-                <span className={`pife-action-tag tone-${tone}`}>{label}</span>
               </li>
             );
           })}
         </ul>
+      ) : (
+        <div className="pife-action-empty-box">
+          <span className="pife-action-empty">As jogadas da partida aparecerão aqui.</span>
+        </div>
       )}
     </section>
   );

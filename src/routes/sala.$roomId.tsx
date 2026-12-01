@@ -2175,10 +2175,6 @@ function GameRoom() {
                 </div>
                 {room.lobby.status === "playing" && (
                   <>
-                    <PifeActionHistory
-                      events={room.action_log ?? []}
-                      currentPlayerId={player?.id}
-                    />
                     <div
                       className={`turn-banner ${
                         !soleWaitingOpponentReturn &&
@@ -2362,6 +2358,10 @@ function GameRoom() {
                         </div>
                       </>
                     )}
+                    <PifeActionHistory
+                      events={room.action_log ?? []}
+                      currentPlayerId={player?.id}
+                    />
                   </>
                 )}
               </>

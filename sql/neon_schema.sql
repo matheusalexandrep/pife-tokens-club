@@ -1036,6 +1036,7 @@ DECLARE
   cnt integer;
   new_count integer;
   gained_tokens integer;
+  winner_seat integer;
   next_uid uuid;
   next_host uuid;
   groups jsonb;
@@ -1446,7 +1447,37 @@ BEGIN
       UPDATE public.lobbies SET status = 'finished', player_count = cnt, revision = revision + 1 WHERE id = v_room;
       UPDATE public.game_states SET winner_id = next_uid, updated_at = now() WHERE lobby_id = v_room;
     ELSE
-      PERFORM public.pife_deal_round(v_room, g.round_number + 1, g.round_winner_id);
+      -- The round winner must NOT start the next round; rotate to the next eligible seat in table order
+      SELECT seat INTO winner_seat
+      FROM public.lobby_members
+      WHERE lobby_id = v_room AND user_id = g.round_winner_id;
+
+      IF winner_seat IS NOT NULL THEN
+        SELECT user_id INTO next_uid
+        FROM public.lobby_members
+        WHERE lobby_id = v_room
+          AND NOT abandoned
+          AND NOT eliminated
+          AND points > 0
+          AND NOT waiting_next_match
+          AND left_at IS NULL
+          AND user_id <> g.round_winner_id
+        ORDER BY (seat - winner_seat + l.capacity) % l.capacity
+        LIMIT 1;
+      ELSE
+        SELECT user_id INTO next_uid
+        FROM public.lobby_members
+        WHERE lobby_id = v_room
+          AND NOT abandoned
+          AND NOT eliminated
+          AND points > 0
+          AND NOT waiting_next_match
+          AND left_at IS NULL
+        ORDER BY seat
+        LIMIT 1;
+      END IF;
+
+      PERFORM public.pife_deal_round(v_room, g.round_number + 1, next_uid);
       UPDATE public.lobbies SET revision = revision + 1 WHERE id = v_room;
     END IF;
     RETURN v_room;

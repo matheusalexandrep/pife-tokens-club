@@ -2215,56 +2215,56 @@
     margin-bottom: 5px;
   }
   .content:has(.table-area) .table-stage {
-    padding: 44px 30px 48px;
+    padding: 38px 24px 40px;
     margin: 4px auto 8px;
   }
   .content:has(.table-area) .table-area {
-    min-height: 410px;
+    min-height: 380px;
     margin: 0 auto;
-    border-radius: 96px;
-    border-width: 7px;
-    padding: 84px 36px 56px;
+    border-radius: 74px;
+    border-width: 6px;
+    padding: 72px 16px 52px;
   }
   .content:has(.table-area) .table-seat {
-    min-width: 78px;
-    max-width: 98px;
-    padding: 5px 6px;
-    border-radius: 10px;
+    min-width: 64px;
+    max-width: 78px;
+    padding: 4px 5px;
+    border-radius: 9px;
   }
   .content:has(.table-area) .table-seat .avatar {
-    width: 26px;
-    height: 26px;
-    font-size: 10px;
-    margin-bottom: 3px;
+    width: 24px;
+    height: 24px;
+    font-size: 9.5px;
+    margin-bottom: 2px;
   }
   .content:has(.table-area) .table-seat p {
-    font-size: 10px;
-    max-width: 84px;
+    font-size: 9.5px;
+    max-width: 68px;
   }
   .content:has(.table-area) .table-seat small,
   .content:has(.table-area) .table-seat-cards {
-    font-size: 9px;
+    font-size: 8.5px;
   }
   .content:has(.table-area) .opponent-hand-dock {
-    top: calc(100% + 6px);
+    top: calc(100% + 4px);
   }
   .content:has(.table-area) .opponent-hand-fan {
     padding: 0;
   }
   .content:has(.table-area) .opponent-mini-card {
-    width: 18px;
-    height: 27px;
-    border-radius: 3px;
-    padding: 1.5px;
+    width: 11px;
+    height: 17px;
+    border-radius: 2.5px;
+    padding: 1px;
   }
   .content:has(.table-area) .opponent-mini-card + .opponent-mini-card {
-    margin-left: -4px;
+    margin-left: -5px;
   }
   .content:has(.table-area) .opponent-mini-card-inner {
-    font-size: 7.5px;
+    font-size: 5.5px;
   }
   .content:has(.table-area) .opponent-motion-tag {
-    font-size: 8px;
+    font-size: 7.5px;
   }
   .content:has(.table-area) .waiting-message {
     padding: 12px 6px;
@@ -2276,47 +2276,57 @@
     padding: 12px 8px 0;
   }
   .content:has(.table-area) .deck-area {
-    margin: 26px 0 10px;
-    gap: 24px;
+    margin: 18px 0 8px;
+    gap: 14px;
   }
-  .content:has(.table-area) .deck-area .playing-card {
-    width: 55px;
-    height: 80px;
+  .content:has(.table-area) .deck-pile small {
+    font-size: 8.5px;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+  .content:has(.table-area) .deck-area .playing-card,
+  .content:has(.table-area) .deck-area .discard-empty-slot {
+    width: 48px;
+    height: 70px;
   }
   .content:has(.table-area) .deck-area .card-rank {
-    font-size: 12px;
+    font-size: 11px;
   }
   .content:has(.table-area) .deck-area .card-corner-suit {
-    font-size: 9.5px;
+    font-size: 8.5px;
   }
   .content:has(.table-area) .deck-area .card-pip-field {
-    inset: 12px 13px;
+    inset: 11px 11px;
   }
   .content:has(.table-area) .deck-area .card-pip {
-    font-size: 9.5px;
+    font-size: 8.5px;
   }
   .content:has(.table-area) .deck-area .card-court-box {
-    inset: 11px 12px;
+    inset: 10px 10px;
   }
   .content:has(.table-area) .deck-area .card-symbol {
-    font-size: 24px;
+    font-size: 21px;
   }
   .content:has(.table-area) .deck-area .card-ace-ring {
-    width: 32px;
-    height: 32px;
+    width: 28px;
+    height: 28px;
   }
   .content:has(.table-area) .deck-area .card-ace-mark {
     display: none;
   }
   .content:has(.table-area) .pile-action-btn {
-    top: -30px;
-    height: 24px;
-    padding: 0 9px;
-    font-size: 10px;
+    top: -28px;
+    height: 22px;
+    padding: 0 8px;
+    font-size: 9.5px;
   }
   .content:has(.table-area) .game-pot {
     margin-bottom: 0;
-    font-size: 10px;
+    margin-top: 6px;
+    font-size: 9.5px;
+    max-width: 170px;
+    line-height: 1.3;
+    text-align: center;
   }
   .content:has(.table-area) .turn-label {
     font-size: 10px;
@@ -3375,21 +3385,21 @@
 /* ===== Pife Real-Time Action Notifications & Recent History ===== */
 .pife-action-toast-stack {
   position: fixed;
-  top: 74px;
-  right: 18px;
+  bottom: 20px;
+  left: 242px;
   z-index: 60;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 8px;
-  width: min(340px, calc(100vw - 24px));
+  width: min(336px, calc(100vw - 264px));
   pointer-events: none;
 }
 
 @keyframes pifeActionIn {
   0% {
     opacity: 0;
-    transform: translate3d(20px, -6px, 0) scale(0.96);
+    transform: translate3d(-18px, 8px, 0) scale(0.96);
   }
   100% {
     opacity: 1;
@@ -3404,7 +3414,7 @@
   }
   100% {
     opacity: 0;
-    transform: translate3d(18px, -4px, 0) scale(0.96);
+    transform: translate3d(-16px, 6px, 0) scale(0.96);
   }
 }
 
@@ -3415,11 +3425,11 @@
   max-width: 100%;
   padding: 8px 12px;
   border-radius: 12px;
-  background: color-mix(in oklch, var(--background) 90%, var(--card));
+  background: color-mix(in oklch, var(--background) 92%, var(--card));
   border: 1px solid var(--border);
   border-left-width: 3px;
   backdrop-filter: blur(12px);
-  box-shadow: 0 12px 28px oklch(0.04 0.01 160 / 0.52);
+  box-shadow: 0 12px 28px oklch(0.04 0.01 160 / 0.56);
   font-size: 12px;
   line-height: 1.35;
   color: var(--foreground);
@@ -3444,8 +3454,8 @@
 
 .pife-action-icon {
   flex-shrink: 0;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: 7px;
   display: grid;
   place-items: center;
@@ -3483,12 +3493,6 @@
   background: var(--secondary);
   border: 1px solid var(--border);
   color: var(--foreground);
-}
-
-.pife-action-avatar.is-sm {
-  width: 22px;
-  height: 22px;
-  font-size: 9.5px;
 }
 
 .pife-action-avatar.is-xs {
@@ -3532,120 +3536,100 @@
   display: block;
 }
 
-.pife-action-history {
-  max-width: 780px;
-  margin: 12px auto 0;
-  border-radius: 13px;
-  background: color-mix(in oklch, var(--card) 82%, var(--background));
-  border: 1px solid var(--border);
-  overflow: hidden;
-  box-shadow: 0 6px 18px oklch(0.04 0.01 160 / 0.26);
+@media (min-width: 1280px) {
+  .content:has(.pife-action-history) {
+    padding-right: 344px;
+  }
 }
 
-.pife-action-history-bar {
+.pife-action-history {
+  position: fixed;
+  top: 74px;
+  right: 16px;
+  z-index: 45;
+  width: 312px;
+  border-radius: 13px;
+  background: color-mix(in oklch, var(--background) 90%, var(--card));
+  border: 1px solid var(--border);
+  backdrop-filter: blur(12px);
+  overflow: hidden;
+  box-shadow: 0 12px 28px oklch(0.04 0.01 160 / 0.45);
+}
+
+@media (max-width: 1279px) and (min-width: 960px) {
+  .content:has(.pife-action-history) {
+    padding-right: 294px;
+  }
+  .pife-action-history {
+    width: 268px;
+  }
+}
+
+.pife-action-history-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 7px 12px;
-  min-height: 40px;
-}
-
-.pife-action-history-latest {
-  display: flex;
-  align-items: center;
   gap: 8px;
-  min-width: 0;
-  flex: 1;
-  font-size: 12px;
-  color: var(--foreground);
+  padding: 8px 11px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in oklch, var(--card) 75%, var(--background));
 }
 
-.pife-action-latest-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
-
-.pife-action-empty {
+.pife-action-history-title {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 12px;
-  color: var(--muted-foreground);
-}
-
-.pife-action-history-toggle {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: color-mix(in oklch, var(--secondary) 75%, transparent);
-  color: var(--muted-foreground);
+  gap: 6px;
   font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  transition:
-    background 0.15s,
-    color 0.15s,
-    border-color 0.15s;
-}
-
-.pife-action-history-toggle:hover:not(:disabled),
-.pife-action-history-toggle.is-open {
-  color: var(--foreground);
-  border-color: color-mix(in oklch, var(--primary) 45%, var(--border));
-  background: color-mix(in oklch, var(--primary) 12%, var(--secondary));
-}
-
-.pife-action-history-toggle:disabled {
-  opacity: 0.45;
-  cursor: default;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
 }
 
 .pife-action-count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 17px;
-  padding: 0 5px;
+  min-width: 24px;
+  height: 18px;
+  padding: 0 6px;
   border-radius: 999px;
-  background: color-mix(in oklch, var(--primary) 22%, transparent);
+  background: color-mix(in oklch, var(--primary) 18%, transparent);
   color: var(--primary);
   font-size: 10px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
+.pife-action-empty-box {
+  padding: 12px;
+}
+
+.pife-action-empty {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted-foreground);
+}
+
 .pife-action-history-list {
   list-style: none;
   margin: 0;
-  padding: 6px 10px 8px;
-  border-top: 1px solid var(--border);
-  max-height: 184px;
-  overflow-y: auto;
+  padding: 6px 8px 8px;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  background: color-mix(in oklch, var(--background) 55%, transparent);
 }
 
 .pife-action-history-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 8px;
+  gap: 7px;
+  padding: 5px 7px;
   border-radius: 8px;
-  font-size: 12px;
-  color: color-mix(in oklch, var(--foreground) 90%, var(--muted-foreground));
-  background: color-mix(in oklch, var(--card) 55%, transparent);
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: color-mix(in oklch, var(--foreground) 92%, var(--muted-foreground));
+  background: color-mix(in oklch, var(--card) 60%, transparent);
   border: 1px solid transparent;
 }
 
@@ -3661,42 +3645,38 @@
   white-space: nowrap;
 }
 
-.pife-action-tag {
-  flex-shrink: 0;
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  padding: 2px 6px;
-  border-radius: 999px;
+@media (max-width: 959px) {
+  .pife-action-history {
+    position: static;
+    top: auto;
+    right: auto;
+    width: 100%;
+    max-width: 780px;
+    margin: 14px auto 0;
+    z-index: auto;
+    box-shadow: 0 6px 18px oklch(0.04 0.01 160 / 0.26);
+  }
 }
 
-.pife-action-tag.tone-deck {
-  background: color-mix(in oklch, var(--primary) 14%, transparent);
-  color: var(--primary);
-}
-
-.pife-action-tag.tone-pickup {
-  background: color-mix(in oklch, var(--gold) 15%, transparent);
-  color: var(--gold);
-}
-
-.pife-action-tag.tone-discard {
-  background: color-mix(in oklch, var(--destructive) 15%, transparent);
-  color: color-mix(in oklch, var(--destructive) 88%, #ff9999);
-}
-
-@media (max-width: 640px) {
+@media (max-width: 1150px) and (min-width: 761px) {
   .pife-action-toast-stack {
-    top: 64px;
-    right: 10px;
-    width: min(300px, calc(100vw - 20px));
+    left: 204px;
+    width: min(300px, calc(100vw - 224px));
+  }
+}
+
+@media (max-width: 760px) {
+  .pife-action-toast-stack {
+    top: auto;
+    right: auto;
+    bottom: 74px;
+    left: 50%;
+    transform: translateX(-50%);
+    align-items: center;
+    width: min(340px, calc(100vw - 24px));
   }
   .pife-action-toast {
     padding: 7px 10px;
     font-size: 11.5px;
-  }
-  .pife-action-tag {
-    display: none;
   }
 }

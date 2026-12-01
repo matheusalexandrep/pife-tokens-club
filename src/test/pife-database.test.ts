@@ -895,4 +895,42 @@ describe.skipIf(!databaseUrl)("Authoritative Neon PostgreSQL Pife database", () 
     const stateB = await state(p3, roomB);
     expect(stateB.action_log ?? []).toHaveLength(0);
   });
+
+  it("starts the next round with the next active player in table seat order instead of the round winner", async () => {
+    // 3 players seated at 0 (p1), 1 (p2), 2 (p3)
+    const id = await fullRoom(3, 10, 2, 9);
+    const p1 = players[0]!;
+    const p2 = players[1]!;
+    const p3 = players[2]!;
+
+    // Round 1: p1 (seat 0) wins -> next round MUST start with p2 (seat 1), NOT p1!
+    await sql.query(
+      "UPDATE public.game_states SET turn_id = $1::uuid, phase = 'discard' WHERE lobby_id = $2::uuid",
+      [p1.id, id],
+    );
+    await sql.query(
+      "UPDATE public.lobby_members SET hand = ARRAY[0,1,2,16,17,18,32,33,34,50] WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
+      [id, p1.id],
+    );
+    await action(p1, "win", id, { card: 50 });
+    await action(p1, "next_round", id);
+    const round2 = await state(p1, id);
+    expect(round2.round_number).toBe(2);
+    expect(round2.turn_id).toBe(p2.id);
+
+    // Round 2: p3 (seat 2) wins -> wraps around table order to p1 (seat 0), NOT p3!
+    await sql.query(
+      "UPDATE public.game_states SET turn_id = $1::uuid, phase = 'discard' WHERE lobby_id = $2::uuid",
+      [p3.id, id],
+    );
+    await sql.query(
+      "UPDATE public.lobby_members SET hand = ARRAY[0,1,2,16,17,18,32,33,34,50] WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
+      [id, p3.id],
+    );
+    await action(p3, "win", id, { card: 50 });
+    await action(p3, "next_round", id);
+    const round3 = await state(p1, id);
+    expect(round3.round_number).toBe(3);
+    expect(round3.turn_id).toBe(p1.id);
+  });
 });
