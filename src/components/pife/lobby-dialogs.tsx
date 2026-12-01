@@ -52,14 +52,14 @@ export function LobbyDialog({
         data:
           mode === "invite"
             ? {
-                action: "invite",
-                player_id: player.id,
-                player_secret: player.secret,
-                payload: {
-                  code: String(f.get("code")),
-                  player_name: player.name,
-                },
-              }
+              action: "invite",
+              player_id: player.id,
+              player_secret: player.secret,
+              payload: {
+                code: String(f.get("code")),
+                player_name: player.name,
+              },
+            }
             : {
                 action: "create",
                 player_id: player.id,
@@ -69,11 +69,12 @@ export function LobbyDialog({
                   capacity: Number(f.get("capacity")),
                   match_tokens: matchTokens,
                   loss_penalty: lossPenalty,
-                  win_cards: Number(f.get("win_cards")),
+                  win_cards: 9,
                   private: isPrivate,
                   player_name: player.name,
                 },
               },
+            },
       });
       await query.invalidateQueries({ queryKey: ["lobbies"] });
       onClose();
@@ -142,7 +143,6 @@ export function LobbyDialog({
                   Regra de vitória
                   <select aria-label="Regra de vitória" name="win_cards" defaultValue="9">
                     <option value="9">Bater com 9 cartas</option>
-                    <option value="10">Bater com 10 cartas</option>
                   </select>
                 </label>
                 <label className="field">

@@ -393,7 +393,6 @@ function Index() {
             >
               <option value="all">Todas as regras</option>
               <option value="9">Bater com 9 cartas</option>
-              <option value="10">Bater com 10 cartas</option>
             </select>
             <select
               aria-label="Filtrar por jogadores"
