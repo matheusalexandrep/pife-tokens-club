@@ -1556,6 +1556,18 @@
   flex-wrap: wrap;
   margin-top: 20px;
 }
+.table-controls.above-hand {
+  position: relative;
+  z-index: 4;
+  margin-top: -4px;
+  margin-bottom: 0;
+}
+.table-controls.above-hand + .hand {
+  position: relative;
+  z-index: 6;
+  padding-top: 20px;
+  min-height: 122px;
+}
 .turn-label {
   text-align: center;
   font-size: 12px;
@@ -2503,6 +2515,14 @@
   .content:has(.table-area) .table-controls {
     margin-top: 9px;
     gap: 5px;
+  }
+  .content:has(.table-area) .table-controls.above-hand {
+    margin-top: -4px;
+    margin-bottom: 0;
+  }
+  .content:has(.table-area) .table-controls.above-hand + .hand {
+    padding-top: 18px;
+    min-height: 96px;
   }
   .content:has(.table-area) .table-controls button {
     font-size: 10px;
@@ -3665,18 +3685,66 @@
   }
 }
 
+@keyframes pifeActionInTop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes pifeActionOutTop {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -12px, 0) scale(0.95);
+  }
+}
+
 @media (max-width: 760px) {
   .pife-action-toast-stack {
-    top: auto;
+    top: calc(env(safe-area-inset-top, 0px) + 8px);
+    bottom: auto;
     right: auto;
-    bottom: 74px;
     left: 50%;
     transform: translateX(-50%);
     align-items: center;
-    width: min(340px, calc(100vw - 24px));
+    width: min(330px, calc(100vw - 20px));
+  }
+  .pife-action-toast:not(:last-child) {
+    display: none;
   }
   .pife-action-toast {
-    padding: 7px 10px;
-    font-size: 11.5px;
+    padding: 5px 10px;
+    gap: 6px;
+    border-radius: 999px;
+    border-left-width: 1px;
+    font-size: 11px;
+    line-height: 1.2;
+    animation: pifeActionInTop 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .pife-action-toast.is-exiting {
+    animation: pifeActionOutTop 0.26s cubic-bezier(0.4, 0, 1, 1) forwards;
+  }
+  .pife-action-toast .pife-action-icon {
+    width: 19px;
+    height: 19px;
+    border-radius: 999px;
+  }
+  .pife-action-toast .pife-action-avatar {
+    width: 20px;
+    height: 20px;
+    font-size: 9px;
+  }
+  .pife-action-toast .pife-action-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }

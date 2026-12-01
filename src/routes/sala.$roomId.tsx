@@ -2293,6 +2293,12 @@ function GameRoom() {
                     </div>
                     {!ownEliminated && !ownSittingOut && (
                       <>
+                        <div className="table-controls above-hand">
+                          <Button disabled={!canPressWin} onClick={handleWinClick}>
+                            <Trophy />
+                            Bater
+                          </Button>
+                        </div>
                         <div
                           ref={handAreaRef}
                           className={`hand ${hand.length >= 10 ? "is-ten-cards" : ""} ${dragState?.active && dragState.source !== "hand" ? "hand-drop-hint" : ""} ${dragState?.active && dragState.source !== "hand" && dragState.overZone === "hand" ? "hand-drop-active" : ""}`}
@@ -2349,12 +2355,6 @@ function GameRoom() {
                               </div>
                             );
                           })}
-                        </div>
-                        <div className="table-controls">
-                          <Button disabled={!canPressWin} onClick={handleWinClick}>
-                            <Trophy />
-                            Bater
-                          </Button>
                         </div>
                       </>
                     )}
