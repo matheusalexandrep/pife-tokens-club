@@ -16,7 +16,6 @@ import {
   Coins,
   Copy,
   LogOut,
-  Sparkles,
   Trophy,
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -41,7 +40,6 @@ import {
   playCountdownTick,
   playMyTurnAlert,
   playShowdownWinSound,
-  playTurnChime,
   setSoundEnabled,
   unlockTurnAudio,
 } from "@/components/pife/sound";
@@ -194,7 +192,6 @@ function GameRoom() {
   const [emptySeconds, setEmptySeconds] = useState<number | null>(null);
   const [soundOn, setSoundOn] = useState(true);
   const [turnAlert, setTurnAlert] = useState<{
-    kind: "turn" | "steal";
     title: string;
     subtitle: string;
   } | null>(null);
@@ -234,16 +231,13 @@ function GameRoom() {
     turnId: string | null;
   } | null>(null);
 
-  const showTurnAlert = useCallback(
-    (alert: { kind: "turn" | "steal"; title: string; subtitle: string }) => {
-      if (turnAlertTimerRef.current) clearTimeout(turnAlertTimerRef.current);
-      setTurnAlert(alert);
-      turnAlertTimerRef.current = setTimeout(() => {
-        setTurnAlert(null);
-      }, 3600);
-    },
-    [],
-  );
+  const showTurnAlert = useCallback((alert: { title: string; subtitle: string }) => {
+    if (turnAlertTimerRef.current) clearTimeout(turnAlertTimerRef.current);
+    setTurnAlert(alert);
+    turnAlertTimerRef.current = setTimeout(() => {
+      setTurnAlert(null);
+    }, 3600);
+  }, []);
 
   const own = room?.players.find((p) => p.user_id === player?.id);
   const ownWaiting = Boolean(own?.waiting_next_match);
@@ -807,19 +801,7 @@ function GameRoom() {
     !ownSittingOut,
   );
 
-  const readyToWin = Boolean(
-    myTurn &&
-    room &&
-    room.lobby.status === "playing" &&
-    !own?.abandoned &&
-    !ownEliminated &&
-    !ownSittingOut &&
-    canWinHand(hand, room.lobby.win_cards) &&
-    (room.phase === "discard" || (room.phase === "draw" && room.lobby.win_cards === 9)),
-  );
-
-  const canStealWin = Boolean(
-    !busy &&
+  const canAttemptDiscardWin = Boolean(
     room &&
     room.lobby.status === "playing" &&
     room.phase === "draw" &&
@@ -827,8 +809,7 @@ function GameRoom() {
     room.last_discard_by !== player?.id &&
     !own?.abandoned &&
     !ownEliminated &&
-    !ownSittingOut &&
-    canWinWithDiscard(hand, room.top_discard, room.lobby.win_cards),
+    !ownSittingOut,
   );
 
   const canPressWin = Boolean(
@@ -837,12 +818,26 @@ function GameRoom() {
     room.lobby.status === "playing" &&
     !own?.abandoned &&
     !ownEliminated &&
-    !ownSittingOut &&
-    ((myTurn &&
-      (room.phase === "discard" ||
-        (room.phase === "draw" && room.lobby.win_cards === 9 && readyToWin))) ||
-      canStealWin),
+    !ownSittingOut,
   );
+
+  function handleWinClick() {
+    if (!room) return;
+    if (!myTurn) {
+      void action("win_discard");
+      return;
+    }
+    if (
+      room.phase === "draw" &&
+      canAttemptDiscardWin &&
+      !canWinHand(hand, room.lobby.win_cards) &&
+      canWinWithDiscard(hand, room.top_discard, room.lobby.win_cards)
+    ) {
+      void action("win_discard");
+      return;
+    }
+    void action("win");
+  }
 
   const isRoundEnd = room?.lobby.status === "playing" && room.phase === "round_end";
   const isInitialDraw = room?.lobby.status === "playing" && room.phase === "initial_draw";
@@ -934,36 +929,16 @@ function GameRoom() {
       lastTurnSoundKey.current = turnSoundKey;
       if (soundOn) playMyTurnAlert();
       showTurnAlert({
-        kind: "turn",
         title: `É a sua vez, ${ownName}!`,
         subtitle: `Sua jogada começou — compre do monte ou pegue a lixeira (${TURN_TIMEOUT_SECONDS}s).`,
       });
     } else if (!turnSoundKey) {
       lastTurnSoundKey.current = null;
       if (!myTurn) {
-        setTurnAlert((curr) => (curr?.kind === "turn" ? null : curr));
+        setTurnAlert(null);
       }
     }
   }, [myTurn, ownName, showTurnAlert, soundOn, turnSoundKey]);
-
-  const stealSoundKey =
-    canStealWin && !myTurn && room ? `${room.round_number ?? 1}:${room.top_discard}` : null;
-  const lastStealSoundKey = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (stealSoundKey && stealSoundKey !== lastStealSoundKey.current) {
-      lastStealSoundKey.current = stealSoundKey;
-      if (soundOn) playTurnChime(true);
-      showTurnAlert({
-        kind: "steal",
-        title: `${ownName}, bata com a lixeira!`,
-        subtitle: "A carta descartada fecha seu jogo — clique em Bater com lixeira para vencer.",
-      });
-    } else if (!stealSoundKey) {
-      lastStealSoundKey.current = null;
-      setTurnAlert((curr) => (curr?.kind === "steal" ? null : curr));
-    }
-  }, [ownName, showTurnAlert, soundOn, stealSoundKey]);
 
   const countdownTickKey =
     myTurn &&
@@ -1079,70 +1054,40 @@ function GameRoom() {
   }, [action, busy, drawEnabled, getHandTargetPoint, launchFlight, soundOn]);
 
   const triggerAnimatedPickup = useCallback(() => {
-    if (busy || room?.top_discard === null || room?.top_discard === undefined) return;
+    if (busy || !canPickupDiscard || room?.top_discard === null || room?.top_discard === undefined)
+      return;
     const discardRect = discardPileRef.current?.getBoundingClientRect();
-    if (canPickupDiscard) {
-      if (soundOn) playCardDrawSound();
-      if (discardRect) {
-        const target = getHandTargetPoint();
-        launchFlight(
-          room.top_discard,
-          {
-            x: discardRect.left,
-            y: discardRect.top,
-            width: discardRect.width,
-            height: discardRect.height,
-          },
-          { x: target.x, y: target.y },
-          {
-            fromRotateX: 22,
-            fromRotateY: 18,
-            fromRotateZ: 8,
-            toRotateX: 0,
-            toRotateY: 0,
-            toRotateZ: 0,
-            startFaceDown: false,
-            endFaceDown: false,
-            scaleFrom: 1.08,
-            scaleTo: 1,
-          },
-        );
-      }
-      void action("pickup");
-    } else if (canStealWin) {
-      if (soundOn) playCardDrawSound();
-      if (discardRect) {
-        const target = getHandTargetPoint();
-        launchFlight(
-          room.top_discard,
-          {
-            x: discardRect.left,
-            y: discardRect.top,
-            width: discardRect.width,
-            height: discardRect.height,
-          },
-          { x: target.x, y: target.y },
-          {
-            fromRotateX: 28,
-            fromRotateY: 22,
-            fromRotateZ: 10,
-            toRotateX: 0,
-            toRotateY: 0,
-            toRotateZ: 0,
-            startFaceDown: false,
-            endFaceDown: false,
-            scaleFrom: 1.12,
-            scaleTo: 1,
-          },
-        );
-      }
-      void action("win_discard");
+    if (soundOn) playCardDrawSound();
+    if (discardRect) {
+      const target = getHandTargetPoint();
+      launchFlight(
+        room.top_discard,
+        {
+          x: discardRect.left,
+          y: discardRect.top,
+          width: discardRect.width,
+          height: discardRect.height,
+        },
+        { x: target.x, y: target.y },
+        {
+          fromRotateX: 22,
+          fromRotateY: 18,
+          fromRotateZ: 8,
+          toRotateX: 0,
+          toRotateY: 0,
+          toRotateZ: 0,
+          startFaceDown: false,
+          endFaceDown: false,
+          scaleFrom: 1.08,
+          scaleTo: 1,
+        },
+      );
     }
+    void action("pickup");
   }, [
     action,
     busy,
     canPickupDiscard,
-    canStealWin,
     getHandTargetPoint,
     launchFlight,
     room?.top_discard,
@@ -1187,7 +1132,7 @@ function GameRoom() {
   ) {
     if (e.button !== 0 || busy) return;
     if (source === "deck" && !drawEnabled) return;
-    if (source === "discard" && !drawEnabled && !canStealWin) return;
+    if (source === "discard" && !canPickupDiscard) return;
     const pileCardEl =
       source === "deck"
         ? deckPileRef.current?.querySelector<HTMLElement>(".playing-card")
@@ -1406,10 +1351,8 @@ function GameRoom() {
           );
           if (curr.source === "deck") {
             void action("draw");
-          } else if (drawEnabled) {
+          } else if (canPickupDiscard) {
             void action("pickup");
-          } else if (canStealWin) {
-            void action("win_discard");
           }
         } else {
           // Cancelled drag: glide smoothly back in 3D to deck/discard pile
@@ -1450,8 +1393,7 @@ function GameRoom() {
     isDragging,
     action,
     canDiscard,
-    canStealWin,
-    drawEnabled,
+    canPickupDiscard,
     emitHandMotion,
     getHandTargetPoint,
     launchFlight,
@@ -2167,13 +2109,13 @@ function GameRoom() {
                               <small>MONTE · {room.deck_count} cartas</small>
                             </div>
                             <div className="deck-pile">
-                              {(canPickupDiscard || canStealWin) &&
+                              {canPickupDiscard &&
                                 !busy &&
                                 room.top_discard !== null &&
                                 !dragState?.active && (
                                   <button
                                     type="button"
-                                    className={`pile-action-btn ${!canPickupDiscard && canStealWin ? "is-steal" : ""}`}
+                                    className="pile-action-btn"
                                     onPointerDown={(e) =>
                                       startCardDrag(e, "discard", room.top_discard)
                                     }
@@ -2182,17 +2124,8 @@ function GameRoom() {
                                       triggerAnimatedPickup();
                                     }}
                                   >
-                                    {!canPickupDiscard && canStealWin ? (
-                                      <>
-                                        <Trophy size={13} />
-                                        Bater
-                                      </>
-                                    ) : (
-                                      <>
-                                        <ArrowDownToLine size={13} />
-                                        Pegar
-                                      </>
-                                    )}
+                                    <ArrowDownToLine size={13} />
+                                    Pegar
                                   </button>
                                 )}
                               <div
@@ -2205,14 +2138,14 @@ function GameRoom() {
                                     <PlayingCard
                                       key={`${room.top_discard}-${discardLandedKey}`}
                                       id={room.top_discard}
-                                      className={`${canPickupDiscard || canStealWin ? "card-draggable" : ""} ${dragState?.active && dragState.source === "discard" ? "card-drag-origin" : ""} ${discardLandedKey > 0 ? "card-discard-landed" : ""}`}
+                                      className={`${canPickupDiscard ? "card-draggable" : ""} ${dragState?.active && dragState.source === "discard" ? "card-drag-origin" : ""} ${discardLandedKey > 0 ? "card-discard-landed" : ""}`}
                                       onPointerDown={(e) => {
-                                        if (!canPickupDiscard && !canStealWin) return;
+                                        if (!canPickupDiscard) return;
                                         startCardDrag(e, "discard", room.top_discard);
                                       }}
                                       onClick={() => {
                                         if (suppressClickRef.current) return;
-                                        if (!canPickupDiscard && !canStealWin) return;
+                                        if (!canPickupDiscard) return;
                                         triggerAnimatedPickup();
                                       }}
                                     />
@@ -2262,25 +2195,14 @@ function GameRoom() {
                               !ownEliminated &&
                               !ownSittingOut
                             ? "is-my-turn"
-                            : !soleWaitingOpponentReturn && canStealWin
-                              ? "is-urgent"
-                              : ""
+                            : ""
                       }`}
                       role="status"
                       aria-live="polite"
                     >
                       <div className="turn-banner-main">
                         <span className="turn-banner-avatar" aria-hidden="true">
-                          {myTurn &&
-                          !own?.abandoned &&
-                          !ownEliminated &&
-                          !ownSittingOut &&
-                          seconds > 0 &&
-                          seconds <= TURN_CRITICAL_SECONDS ? (
-                            <BellRing size={20} />
-                          ) : canStealWin ? (
-                            <Sparkles size={20} />
-                          ) : myTurn && !own?.abandoned && !ownEliminated && !ownSittingOut ? (
+                          {myTurn && !own?.abandoned && !ownEliminated && !ownSittingOut ? (
                             <BellRing size={20} />
                           ) : (
                             playerInitials(activePlayerName)
@@ -2300,11 +2222,9 @@ function GameRoom() {
                                       ? "Oponente ausente"
                                       : myTurn && seconds > 0 && seconds <= TURN_CRITICAL_SECONDS
                                         ? `Tempo acabando! (${seconds}s)`
-                                        : canStealWin && !myTurn
-                                          ? "Bata com a lixeira"
-                                          : myTurn
-                                            ? "É a sua vez"
-                                            : "Jogando agora"}
+                                        : myTurn
+                                          ? "É a sua vez"
+                                          : "Jogando agora"}
                           </span>
                           <h2 className="turn-banner-title">
                             {own?.abandoned
@@ -2317,13 +2237,11 @@ function GameRoom() {
                                     ? `${ownName}, você foi desclassificado!`
                                     : soleWaitingOpponentReturn
                                       ? "Aguardando retorno do oponente…"
-                                      : canStealWin && !myTurn
-                                        ? `${ownName}, a lixeira fecha o seu jogo!`
-                                        : myTurn
-                                          ? room.phase === "draw"
-                                            ? `${ownName}, é a sua vez de jogar!`
-                                            : `${ownName}, é a sua vez — faça seu descarte!`
-                                          : `É a vez de ${activePlayerName} jogar!`}
+                                      : myTurn
+                                        ? room.phase === "draw"
+                                          ? `${ownName}, é a sua vez de jogar!`
+                                          : `${ownName}, é a sua vez — faça seu descarte!`
+                                        : `É a vez de ${activePlayerName} jogar!`}
                           </h2>
                           <p className="turn-banner-subtitle">
                             {own?.abandoned
@@ -2336,19 +2254,17 @@ function GameRoom() {
                                     ? `Seus tokens chegaram a 0 · ${activePlayerName} está jogando agora. Você pode acompanhar ou sair da sala.`
                                     : soleWaitingOpponentReturn
                                       ? `Se o oponente não voltar em ${opponentReturnSeconds ?? 0}s, você vence a partida automaticamente.`
-                                      : canStealWin && !myTurn
-                                        ? 'Clique em "Bater com lixeira" agora para furar a fila e vencer a rodada.'
-                                        : myTurn
-                                          ? room.phase === "draw"
-                                            ? isSecondDrawTurn
-                                              ? "Você devolveu a 1ª carta — agora puxe sua 2ª carta do monte!"
-                                              : "Clique em Puxar sobre o monte ou arraste uma carta para sua mão."
-                                            : canReturnForSecondDraw
-                                              ? "1ª jogada: devolva a mesma carta que puxou para ter direito a uma 2ª puxada do monte (ou descarte outra para passar a vez)."
-                                              : "Clique em uma carta para descartar, arraste para a mesa ou clique em Bater."
-                                          : room.phase === "draw"
-                                            ? `${activePlayerName} está escolhendo entre comprar do monte ou pegar a lixeira.`
-                                            : `${activePlayerName} comprou uma carta e está escolhendo qual descartar.`}
+                                      : myTurn
+                                        ? room.phase === "draw"
+                                          ? isSecondDrawTurn
+                                            ? "Você devolveu a 1ª carta — agora puxe sua 2ª carta do monte!"
+                                            : "Clique em Puxar sobre o monte ou arraste uma carta para sua mão."
+                                          : canReturnForSecondDraw
+                                            ? "1ª jogada: devolva a mesma carta que puxou para ter direito a uma 2ª puxada do monte (ou descarte outra para passar a vez)."
+                                            : "Clique em uma carta para descartar, arraste para a mesa ou clique em Bater."
+                                        : room.phase === "draw"
+                                          ? `${activePlayerName} está escolhendo entre comprar do monte ou pegar a lixeira.`
+                                          : `${activePlayerName} comprou uma carta e está escolhendo qual descartar.`}
                           </p>
                         </div>
                       </div>
@@ -2439,14 +2355,9 @@ function GameRoom() {
                           })}
                         </div>
                         <div className="table-controls">
-                          <Button
-                            disabled={!canPressWin}
-                            onClick={() =>
-                              action(canStealWin && !readyToWin ? "win_discard" : "win")
-                            }
-                          >
+                          <Button disabled={!canPressWin} onClick={handleWinClick}>
                             <Trophy />
-                            {canStealWin && !readyToWin ? "Bater com lixeira" : "Bater"}
+                            Bater
                           </Button>
                         </div>
                       </>
@@ -2470,12 +2381,12 @@ function GameRoom() {
       {turnAlert && (
         <button
           type="button"
-          className={`my-turn-alert ${turnAlert.kind === "steal" ? "is-steal" : ""}`}
+          className="my-turn-alert"
           onClick={() => setTurnAlert(null)}
           role="alert"
         >
           <span className="my-turn-alert-icon" aria-hidden="true">
-            {turnAlert.kind === "steal" ? <Sparkles size={20} /> : <BellRing size={20} />}
+            <BellRing size={20} />
           </span>
           <span className="my-turn-alert-text">
             <strong>{turnAlert.title}</strong>
