@@ -1908,6 +1908,84 @@ function GameRoom() {
               </section>
             ) : (
               <>
+                {room.lobby.status === "playing" && (
+                  <div
+                    className={`pife-turn-pill ${
+                      !soleWaitingOpponentReturn &&
+                      myTurn &&
+                      !own?.abandoned &&
+                      !ownEliminated &&
+                      !ownSittingOut &&
+                      seconds > 0 &&
+                      seconds <= TURN_CRITICAL_SECONDS
+                        ? "is-time-critical"
+                        : !soleWaitingOpponentReturn &&
+                            myTurn &&
+                            !own?.abandoned &&
+                            !ownEliminated &&
+                            !ownSittingOut
+                          ? "is-my-turn"
+                          : ""
+                    }`}
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <div className="pife-turn-pill-main">
+                      <span className="pife-turn-pill-avatar" aria-hidden="true">
+                        {playerInitials(
+                          myTurn && !own?.abandoned && !ownEliminated && !ownSittingOut
+                            ? ownName
+                            : activePlayerName,
+                        )}
+                      </span>
+                      <span className="pife-turn-pill-dot" aria-hidden="true" />
+                      <span className="pife-turn-pill-text">
+                        {own?.abandoned
+                          ? "Você saiu da partida"
+                          : ownWaiting
+                            ? `Na fila · Vez de ${activePlayerName}`
+                            : ownWaitingRound
+                              ? `Próx. rodada · Vez de ${activePlayerName}`
+                              : ownEliminated
+                                ? `Desclassificado · Vez de ${activePlayerName}`
+                                : soleWaitingOpponentReturn
+                                  ? "Oponente ausente"
+                                  : myTurn
+                                    ? isSecondDrawTurn
+                                      ? "Sua vez · 2ª puxada"
+                                      : "Sua vez"
+                                    : `Vez de ${activePlayerName}`}
+                      </span>
+                    </div>
+                    {ownEliminated ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-6 px-2 text-[11px] gap-1 shrink-0"
+                        disabled={busy}
+                        onClick={() => void action("leave")}
+                      >
+                        <LogOut size={11} />
+                        Sair
+                      </Button>
+                    ) : (
+                      <span
+                        className={`pife-turn-pill-timer ${
+                          soleWaitingOpponentReturn
+                            ? "is-warning"
+                            : seconds <= TURN_CRITICAL_SECONDS
+                              ? "is-critical"
+                              : seconds <= TURN_WARNING_SECONDS
+                                ? "is-warning"
+                                : ""
+                        }`}
+                      >
+                        <Clock size={12} />
+                        {soleWaitingOpponentReturn ? (opponentReturnSeconds ?? 0) : seconds}s
+                      </span>
+                    )}
+                  </div>
+                )}
                 <div className="table-stage">
                   <div
                     ref={tableAreaRef}
@@ -2175,122 +2253,6 @@ function GameRoom() {
                 </div>
                 {room.lobby.status === "playing" && (
                   <>
-                    <div
-                      className={`turn-banner ${
-                        !soleWaitingOpponentReturn &&
-                        myTurn &&
-                        !own?.abandoned &&
-                        !ownEliminated &&
-                        !ownSittingOut &&
-                        seconds > 0 &&
-                        seconds <= TURN_CRITICAL_SECONDS
-                          ? "is-time-critical"
-                          : !soleWaitingOpponentReturn &&
-                              myTurn &&
-                              !own?.abandoned &&
-                              !ownEliminated &&
-                              !ownSittingOut
-                            ? "is-my-turn"
-                            : ""
-                      }`}
-                      role="status"
-                      aria-live="polite"
-                    >
-                      <div className="turn-banner-main">
-                        <span className="turn-banner-avatar" aria-hidden="true">
-                          {myTurn && !own?.abandoned && !ownEliminated && !ownSittingOut ? (
-                            <BellRing size={20} />
-                          ) : (
-                            playerInitials(activePlayerName)
-                          )}
-                        </span>
-                        <div className="turn-banner-copy">
-                          <span className="turn-banner-badge">
-                            {own?.abandoned
-                              ? "Partida abandonada"
-                              : ownWaiting
-                                ? "Fila de espera"
-                                : ownWaitingRound
-                                  ? "Próxima rodada"
-                                  : ownEliminated
-                                    ? "Desclassificado"
-                                    : soleWaitingOpponentReturn
-                                      ? "Oponente ausente"
-                                      : myTurn && seconds > 0 && seconds <= TURN_CRITICAL_SECONDS
-                                        ? `Tempo acabando! (${seconds}s)`
-                                        : myTurn
-                                          ? "É a sua vez"
-                                          : "Jogando agora"}
-                          </span>
-                          <h2 className="turn-banner-title">
-                            {own?.abandoned
-                              ? `${ownName}, você saiu desta partida.`
-                              : ownWaiting
-                                ? `${ownName}, você está na fila da próxima partida.`
-                                : ownWaitingRound
-                                  ? `${ownName}, você saiu desta rodada.`
-                                  : ownEliminated
-                                    ? `${ownName}, você foi desclassificado!`
-                                    : soleWaitingOpponentReturn
-                                      ? "Aguardando retorno do oponente…"
-                                      : myTurn
-                                        ? room.phase === "draw"
-                                          ? `${ownName}, é a sua vez de jogar!`
-                                          : `${ownName}, é a sua vez — faça seu descarte!`
-                                        : `É a vez de ${activePlayerName} jogar!`}
-                          </h2>
-                          <p className="turn-banner-subtitle">
-                            {own?.abandoned
-                              ? "Você pode voltar ao salão para escolher outra mesa."
-                              : ownWaiting
-                                ? `Partida em andamento · ${activePlayerName} está jogando agora. Você entra automaticamente na próxima.`
-                                : ownWaitingRound
-                                  ? `Você passou de ${LEAVE_RETURN_GRACE_SECONDS}s fora e entrará automaticamente quando começar a próxima rodada.`
-                                  : ownEliminated
-                                    ? `Seus tokens chegaram a 0 · ${activePlayerName} está jogando agora. Você pode acompanhar ou sair da sala.`
-                                    : soleWaitingOpponentReturn
-                                      ? `Se o oponente não voltar em ${opponentReturnSeconds ?? 0}s, você vence a partida automaticamente.`
-                                      : myTurn
-                                        ? room.phase === "draw"
-                                          ? isSecondDrawTurn
-                                            ? "Você devolveu a 1ª carta — agora puxe sua 2ª carta do monte!"
-                                            : "Clique em Puxar sobre o monte ou arraste uma carta para sua mão."
-                                          : canReturnForSecondDraw
-                                            ? "1ª jogada: devolva a mesma carta que puxou para ter direito a uma 2ª puxada do monte (ou descarte outra para passar a vez)."
-                                            : "Clique em uma carta para descartar, arraste para a mesa ou clique em Bater."
-                                        : room.phase === "draw"
-                                          ? `${activePlayerName} está escolhendo entre comprar do monte ou pegar a lixeira.`
-                                          : `${activePlayerName} comprou uma carta e está escolhendo qual descartar.`}
-                          </p>
-                        </div>
-                      </div>
-                      {ownEliminated ? (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={busy}
-                          onClick={() => void action("leave")}
-                        >
-                          <LogOut size={14} />
-                          Sair da sala
-                        </Button>
-                      ) : (
-                        <span
-                          className={`turn-timer-pill ${
-                            soleWaitingOpponentReturn
-                              ? "is-warning"
-                              : seconds <= TURN_CRITICAL_SECONDS
-                                ? "is-critical"
-                                : seconds <= TURN_WARNING_SECONDS
-                                  ? "is-warning"
-                                  : ""
-                          }`}
-                        >
-                          <Clock size={15} />
-                          {soleWaitingOpponentReturn ? (opponentReturnSeconds ?? 0) : seconds}s
-                        </span>
-                      )}
-                    </div>
                     {!ownEliminated && !ownSittingOut && (
                       <>
                         <div className="table-controls above-hand">
