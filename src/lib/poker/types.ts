@@ -186,36 +186,36 @@ export type OrderedPokerSeat = {
 };
 
 const POKER_SEAT_LAYOUTS: Record<number, Array<{ left: number; top: number }>> = {
-  1: [{ left: 50, top: 96 }],
+  1: [{ left: 50, top: 97 }],
   2: [
-    { left: 50, top: 96 },
-    { left: 50, top: 4 },
+    { left: 50, top: 97 },
+    { left: 50, top: 3 },
   ],
   3: [
-    { left: 50, top: 96 },
-    { left: 16, top: 14 },
-    { left: 84, top: 14 },
+    { left: 50, top: 97 },
+    { left: 14, top: 14 },
+    { left: 86, top: 14 },
   ],
   4: [
-    { left: 50, top: 96 },
-    { left: 4, top: 50 },
-    { left: 50, top: 4 },
-    { left: 96, top: 50 },
+    { left: 50, top: 97 },
+    { left: 2, top: 50 },
+    { left: 50, top: 3 },
+    { left: 98, top: 50 },
   ],
   5: [
-    { left: 50, top: 96 },
-    { left: 5, top: 64 },
-    { left: 20, top: 8 },
-    { left: 80, top: 8 },
-    { left: 95, top: 64 },
+    { left: 50, top: 97 },
+    { left: 3, top: 62 },
+    { left: 18, top: 6 },
+    { left: 82, top: 6 },
+    { left: 97, top: 62 },
   ],
   6: [
-    { left: 50, top: 96 },
-    { left: 6, top: 72 },
-    { left: 16, top: 12 },
-    { left: 50, top: 4 },
-    { left: 84, top: 12 },
-    { left: 94, top: 72 },
+    { left: 50, top: 97 },
+    { left: 3, top: 66 },
+    { left: 14, top: 10 },
+    { left: 50, top: 2 },
+    { left: 86, top: 10 },
+    { left: 97, top: 66 },
   ],
 };
 
