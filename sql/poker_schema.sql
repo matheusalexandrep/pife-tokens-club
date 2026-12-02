@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS public.poker_states (
   invite text UNIQUE,
   hand_number integer NOT NULL DEFAULT 0,
   phase text NOT NULL DEFAULT 'waiting'
-    CHECK (phase IN ('waiting', 'preflop', 'flop', 'turn', 'river', 'showdown')),
+    CHECK (phase IN ('waiting', 'dealer_draw', 'preflop', 'flop', 'turn', 'river', 'showdown')),
   deck integer[] NOT NULL DEFAULT '{}',
   community integer[] NOT NULL DEFAULT '{}',
   pot integer NOT NULL DEFAULT 0,
@@ -60,12 +60,57 @@ CREATE TABLE IF NOT EXISTS public.poker_states (
   sb_user_id uuid,
   bb_user_id uuid,
   turn_id uuid,
+  dealer_draw_done boolean NOT NULL DEFAULT false,
+  dealer_draw_round integer NOT NULL DEFAULT 1,
+  dealer_draw_participants uuid[] NOT NULL DEFAULT '{}',
+  dealer_draw_cards jsonb NOT NULL DEFAULT '{}'::jsonb,
+  dealer_draw_prev_cards jsonb NOT NULL DEFAULT '{}'::jsonb,
+  dealer_draw_revealed boolean NOT NULL DEFAULT false,
+  dealer_draw_tied_ids uuid[] NOT NULL DEFAULT '{}',
+  dealer_draw_winner_id uuid,
+  dealer_draw_stage_at timestamptz,
   last_event text,
   event_log jsonb NOT NULL DEFAULT '[]'::jsonb,
   showdown_result jsonb,
   hand_ended_at timestamptz,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.poker_states
+  ADD COLUMN IF NOT EXISTS dealer_draw_done boolean NOT NULL DEFAULT false;
+
+ALTER TABLE public.poker_states
+  ADD COLUMN IF NOT EXISTS dealer_draw_round integer NOT NULL DEFAULT 1;
+
+ALTER TABLE public.poker_states
+  ADD COLUMN IF NOT EXISTS dealer_draw_participants uuid[] NOT NULL DEFAULT '{}';
+
+ALTER TABLE public.poker_states
+  ADD COLUMN IF NOT EXISTS dealer_draw_cards jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+ALTER TABLE public.poker_states
+  ADD COLUMN IF NOT EXISTS dealer_draw_prev_cards jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+ALTER TABLE public.poker_states
+  ADD COLUMN IF NOT EXISTS dealer_draw_revealed boolean NOT NULL DEFAULT false;
+
+ALTER TABLE public.poker_states
+  ADD COLUMN IF NOT EXISTS dealer_draw_tied_ids uuid[] NOT NULL DEFAULT '{}';
+
+ALTER TABLE public.poker_states
+  ADD COLUMN IF NOT EXISTS dealer_draw_winner_id uuid;
+
+ALTER TABLE public.poker_states
+  ADD COLUMN IF NOT EXISTS dealer_draw_stage_at timestamptz;
+
+DO $$
+BEGIN
+  ALTER TABLE public.poker_states DROP CONSTRAINT IF EXISTS poker_states_phase_check;
+  ALTER TABLE public.poker_states
+    ADD CONSTRAINT poker_states_phase_check
+    CHECK (phase IN ('waiting', 'dealer_draw', 'preflop', 'flop', 'turn', 'river', 'showdown'));
+END;
+$$;
 
 CREATE INDEX IF NOT EXISTS poker_members_user_idx ON public.poker_members(user_id);
 CREATE INDEX IF NOT EXISTS poker_lobbies_status_idx ON public.poker_lobbies(status, private);
@@ -551,7 +596,247 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.poker_deal_hand(p_room uuid)
+CREATE OR REPLACE FUNCTION public.poker_dealer_draw_rank(p_card integer)
+RETURNS integer
+LANGUAGE sql
+IMMUTABLE
+AS $$
+  -- Poker high-card ranking for Dealer Draw: A (14) > K (13) > Q (12) > J (11) > 10 > ... > 2 (suits ignored)
+  SELECT CASE WHEN (p_card % 13) = 0 THEN 14 ELSE (p_card % 13) + 1 END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.poker_start_dealer_draw(p_room uuid)
+RETURNS void
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  pl public.poker_lobbies;
+  d integer[];
+  m record;
+  participants uuid[] := '{}';
+  dealt jsonb := '{}'::jsonb;
+  card_id integer;
+BEGIN
+  SELECT * INTO pl FROM public.poker_lobbies WHERE id = p_room FOR UPDATE;
+  IF pl.id IS NULL THEN
+    RETURN;
+  END IF;
+
+  -- Clean up absent/busted flags for a fresh first-hand draw
+  DELETE FROM public.poker_members
+  WHERE lobby_id = p_room AND (abandoned OR left_at IS NOT NULL);
+
+  UPDATE public.poker_members
+  SET
+    hand = '{}',
+    round_bet = 0,
+    hand_bet = 0,
+    folded = false,
+    all_in = false,
+    acted = false,
+    waiting_next_hand = false,
+    last_action = NULL,
+    last_action_amount = NULL
+  WHERE lobby_id = p_room AND NOT spectating AND chips > 0;
+
+  -- Shuffle full 52-card deck (0..51, no jokers) on the server
+  SELECT array_agg(v ORDER BY gen_random_uuid()) INTO d FROM generate_series(0, 51) v;
+
+  -- Deal exactly 1 closed card from the shuffled deck to every confirmed present player
+  FOR m IN
+    SELECT user_id
+    FROM public.poker_members
+    WHERE lobby_id = p_room
+      AND NOT abandoned
+      AND left_at IS NULL
+      AND NOT spectating
+      AND chips > 0
+    ORDER BY seat ASC
+  LOOP
+    card_id := d[1];
+    d := d[2:cardinality(d)];
+    participants := array_append(participants, m.user_id);
+    dealt := dealt || jsonb_build_object(m.user_id::text, card_id);
+  END LOOP;
+
+  IF cardinality(participants) < 2 THEN
+    RAISE EXCEPTION 'É necessário pelo menos 2 jogadores para iniciar o sorteio do Dealer.';
+  END IF;
+
+  UPDATE public.poker_states
+  SET
+    phase = 'dealer_draw',
+    deck = d,
+    community = '{}',
+    pot = 0,
+    side_pots = '[]'::jsonb,
+    current_bet = 0,
+    dealer_seat = NULL,
+    sb_user_id = NULL,
+    bb_user_id = NULL,
+    turn_id = NULL,
+    dealer_draw_round = 1,
+    dealer_draw_participants = participants,
+    dealer_draw_cards = dealt,
+    dealer_draw_prev_cards = '{}'::jsonb,
+    dealer_draw_revealed = false,
+    dealer_draw_tied_ids = '{}',
+    dealer_draw_winner_id = NULL,
+    dealer_draw_stage_at = now(),
+    showdown_result = NULL,
+    hand_ended_at = NULL,
+    last_event = 'Sorteio do Dealer iniciado — distribuindo cartas…',
+    event_log = jsonb_build_array(
+      jsonb_build_object('text', 'Sorteio do Dealer iniciado', 'at', now())
+    ),
+    updated_at = now()
+  WHERE lobby_id = p_room;
+
+  UPDATE public.poker_lobbies
+  SET
+    status = 'playing',
+    player_count = cardinality(participants),
+    empty_since = NULL,
+    revision = revision + 1
+  WHERE id = p_room;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.poker_dealer_draw_reveal_internal(p_room uuid)
+RETURNS boolean
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  g public.poker_states;
+  uid uuid;
+  c integer;
+  r integer;
+  best_rank integer := -1;
+  tied uuid[] := '{}';
+  win_uid uuid;
+  win_seat integer;
+  win_name text;
+  ev_text text;
+BEGIN
+  SELECT * INTO g FROM public.poker_states WHERE lobby_id = p_room;
+  IF g.lobby_id IS NULL OR g.phase <> 'dealer_draw' OR g.dealer_draw_revealed OR g.dealer_draw_winner_id IS NOT NULL THEN
+    RETURN false;
+  END IF;
+
+  FOREACH uid IN ARRAY g.dealer_draw_participants LOOP
+    IF g.dealer_draw_cards ? uid::text THEN
+      c := (g.dealer_draw_cards->>uid::text)::int;
+      r := public.poker_dealer_draw_rank(c);
+      IF r > best_rank THEN
+        best_rank := r;
+        tied := ARRAY[uid];
+      ELSIF r = best_rank THEN
+        tied := array_append(tied, uid);
+      END IF;
+    END IF;
+  END LOOP;
+
+  IF cardinality(tied) = 1 THEN
+    win_uid := tied[1];
+    SELECT seat, player_name INTO win_seat, win_name
+    FROM public.poker_members
+    WHERE lobby_id = p_room AND user_id = win_uid;
+
+    ev_text := coalesce(win_name, 'Jogador') || ' venceu o sorteio e será o Dealer da primeira mão!';
+
+    UPDATE public.poker_states
+    SET
+      dealer_draw_revealed = true,
+      dealer_draw_tied_ids = '{}',
+      dealer_draw_winner_id = win_uid,
+      dealer_seat = win_seat,
+      dealer_draw_done = true,
+      dealer_draw_stage_at = now(),
+      last_event = ev_text,
+      event_log = public.poker_append_event(event_log, ev_text),
+      updated_at = now()
+    WHERE lobby_id = p_room;
+  ELSE
+    ev_text := 'Empate na maior carta! Novo sorteio apenas entre os empatados.';
+    UPDATE public.poker_states
+    SET
+      dealer_draw_revealed = true,
+      dealer_draw_tied_ids = tied,
+      dealer_draw_winner_id = NULL,
+      dealer_draw_stage_at = now(),
+      last_event = ev_text,
+      event_log = public.poker_append_event(event_log, ev_text),
+      updated_at = now()
+    WHERE lobby_id = p_room;
+  END IF;
+
+  RETURN true;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.poker_dealer_draw_tiebreak_internal(p_room uuid)
+RETURNS boolean
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  g public.poker_states;
+  d integer[];
+  uid uuid;
+  card_id integer;
+  new_dealt jsonb := '{}'::jsonb;
+  next_round integer;
+  ev_text text;
+BEGIN
+  SELECT * INTO g FROM public.poker_states WHERE lobby_id = p_room;
+  IF g.lobby_id IS NULL
+    OR g.phase <> 'dealer_draw'
+    OR NOT g.dealer_draw_revealed
+    OR g.dealer_draw_winner_id IS NOT NULL
+    OR cardinality(g.dealer_draw_tied_ids) < 2
+  THEN
+    RETURN false;
+  END IF;
+
+  d := g.deck;
+  IF cardinality(d) < cardinality(g.dealer_draw_tied_ids) THEN
+    SELECT array_agg(v ORDER BY gen_random_uuid()) INTO d FROM generate_series(0, 51) v;
+  END IF;
+
+  -- Deal 1 new closed card EXCLUSIVELY to tied players
+  FOREACH uid IN ARRAY g.dealer_draw_tied_ids LOOP
+    card_id := d[1];
+    d := d[2:cardinality(d)];
+    new_dealt := new_dealt || jsonb_build_object(uid::text, card_id);
+  END LOOP;
+
+  next_round := g.dealer_draw_round + 1;
+  ev_text := 'Desempate do Dealer (Rodada ' || next_round || ') — distribuindo novas cartas…';
+
+  UPDATE public.poker_states
+  SET
+    deck = d,
+    dealer_draw_round = next_round,
+    dealer_draw_participants = g.dealer_draw_tied_ids,
+    dealer_draw_prev_cards = coalesce(g.dealer_draw_prev_cards, '{}'::jsonb) || coalesce(g.dealer_draw_cards, '{}'::jsonb),
+    dealer_draw_cards = new_dealt,
+    dealer_draw_revealed = false,
+    dealer_draw_tied_ids = '{}',
+    dealer_draw_stage_at = now(),
+    last_event = ev_text,
+    event_log = public.poker_append_event(event_log, ev_text),
+    updated_at = now()
+  WHERE lobby_id = p_room;
+
+  RETURN true;
+END;
+$$;
+
+DROP FUNCTION IF EXISTS public.poker_deal_hand(uuid);
+
+CREATE OR REPLACE FUNCTION public.poker_deal_hand(
+  p_room uuid,
+  p_fixed_dealer_seat integer DEFAULT NULL
+)
 RETURNS boolean
 LANGUAGE plpgsql
 AS $$
@@ -604,6 +889,22 @@ BEGIN
 
   eligible_cnt := coalesce(cardinality(eligible_seats), 0);
   IF eligible_cnt < 2 THEN
+    IF g.hand_number = 0 THEN
+      UPDATE public.poker_states
+      SET
+        phase = 'waiting',
+        dealer_draw_done = false,
+        dealer_draw_participants = '{}',
+        dealer_draw_cards = '{}'::jsonb,
+        dealer_draw_prev_cards = '{}'::jsonb,
+        dealer_draw_revealed = false,
+        dealer_draw_tied_ids = '{}',
+        dealer_draw_winner_id = NULL,
+        dealer_draw_stage_at = NULL,
+        dealer_seat = NULL,
+        updated_at = now()
+      WHERE lobby_id = p_room;
+    END IF;
     UPDATE public.poker_lobbies
     SET status = CASE WHEN g.hand_number > 0 THEN 'finished' ELSE 'waiting' END,
         revision = revision + 1
@@ -611,8 +912,10 @@ BEGIN
     RETURN false;
   END IF;
 
-  -- Rotate dealer button clockwise
-  IF g.dealer_seat IS NULL THEN
+  -- Rotate dealer button clockwise (or keep fixed seat chosen by initial Dealer Draw on Hand #1)
+  IF p_fixed_dealer_seat IS NOT NULL AND p_fixed_dealer_seat = ANY(eligible_seats) THEN
+    new_dealer_seat := p_fixed_dealer_seat;
+  ELSIF g.dealer_seat IS NULL THEN
     new_dealer_seat := eligible_seats[1];
   ELSE
     SELECT s INTO new_dealer_seat
@@ -757,6 +1060,12 @@ BEGIN
     sb_user_id = sb_uid,
     bb_user_id = bb_uid,
     turn_id = first_act_uid,
+    dealer_draw_done = true,
+    dealer_draw_cards = '{}'::jsonb,
+    dealer_draw_prev_cards = '{}'::jsonb,
+    dealer_draw_participants = '{}',
+    dealer_draw_tied_ids = '{}',
+    dealer_draw_stage_at = NULL,
     last_event = ev_text,
     event_log = jsonb_build_array(jsonb_build_object('text', ev_text, 'at', now())),
     showdown_result = NULL,
@@ -971,6 +1280,33 @@ BEGIN
     AND last_seen_at <= now() - interval '20 seconds';
 
   IF pl.status = 'playing' AND g.lobby_id IS NOT NULL THEN
+    -- Handle Dealer Draw stage progression automatically on server polls
+    IF g.phase = 'dealer_draw' THEN
+      IF NOT g.dealer_draw_revealed AND g.dealer_draw_stage_at IS NOT NULL AND g.dealer_draw_stage_at <= now() - interval '1.5 seconds' THEN
+        IF public.poker_dealer_draw_reveal_internal(p_room) THEN
+          UPDATE public.poker_lobbies SET revision = revision + 1 WHERE id = p_room;
+          SELECT * INTO g FROM public.poker_states WHERE lobby_id = p_room;
+        END IF;
+      ELSIF g.dealer_draw_revealed
+        AND g.dealer_draw_winner_id IS NULL
+        AND cardinality(g.dealer_draw_tied_ids) >= 2
+        AND g.dealer_draw_stage_at IS NOT NULL
+        AND g.dealer_draw_stage_at <= now() - interval '2.5 seconds'
+      THEN
+        IF public.poker_dealer_draw_tiebreak_internal(p_room) THEN
+          UPDATE public.poker_lobbies SET revision = revision + 1 WHERE id = p_room;
+          SELECT * INTO g FROM public.poker_states WHERE lobby_id = p_room;
+        END IF;
+      ELSIF g.dealer_draw_revealed
+        AND g.dealer_draw_winner_id IS NOT NULL
+        AND g.dealer_draw_stage_at IS NOT NULL
+        AND g.dealer_draw_stage_at <= now() - interval '3.5 seconds'
+      THEN
+        PERFORM public.poker_deal_hand(p_room, g.dealer_seat);
+        SELECT * INTO g FROM public.poker_states WHERE lobby_id = p_room;
+      END IF;
+    END IF;
+
     -- Auto-fold or auto-check when active player timed out (>20s) or left >10s ago
     IF g.phase IN ('preflop', 'flop', 'turn', 'river') AND g.turn_id IS NOT NULL THEN
       SELECT * INTO actor
@@ -1235,7 +1571,7 @@ BEGIN
       RAISE EXCEPTION 'A mesa está cheia.';
     END IF;
 
-    v_waiting := (pl.status = 'playing' AND g.phase IN ('preflop', 'flop', 'turn', 'river'));
+    v_waiting := (pl.status = 'playing' AND g.phase IN ('dealer_draw', 'preflop', 'flop', 'turn', 'river'));
 
     INSERT INTO public.poker_members(
       lobby_id, user_id, player_name, player_secret, seat, chips, waiting_next_hand
@@ -1277,7 +1613,36 @@ BEGIN
     IF eligible_cnt < 2 THEN
       RAISE EXCEPTION 'É necessário pelo menos 2 jogadores para começar.';
     END IF;
-    PERFORM public.poker_deal_hand(v_room);
+    IF NOT g.dealer_draw_done THEN
+      PERFORM public.poker_start_dealer_draw(v_room);
+    ELSE
+      PERFORM public.poker_deal_hand(v_room);
+    END IF;
+    RETURN v_room;
+  END IF;
+
+  IF v_action = 'dealer_draw_reveal' THEN
+    IF pl.status = 'playing' AND g.phase = 'dealer_draw' THEN
+      IF public.poker_dealer_draw_reveal_internal(v_room) THEN
+        UPDATE public.poker_lobbies SET revision = revision + 1 WHERE id = v_room;
+      END IF;
+    END IF;
+    RETURN v_room;
+  END IF;
+
+  IF v_action = 'dealer_draw_tiebreak' THEN
+    IF pl.status = 'playing' AND g.phase = 'dealer_draw' THEN
+      IF public.poker_dealer_draw_tiebreak_internal(v_room) THEN
+        UPDATE public.poker_lobbies SET revision = revision + 1 WHERE id = v_room;
+      END IF;
+    END IF;
+    RETURN v_room;
+  END IF;
+
+  IF v_action = 'begin_after_dealer_draw' THEN
+    IF pl.status = 'playing' AND g.phase = 'dealer_draw' AND g.dealer_draw_winner_id IS NOT NULL THEN
+      PERFORM public.poker_deal_hand(v_room, g.dealer_seat);
+    END IF;
     RETURN v_room;
   END IF;
 
@@ -1318,7 +1683,7 @@ BEGIN
   END IF;
 
   IF v_action = 'leave' THEN
-    IF pl.status IN ('waiting', 'finished') OR p.spectating OR p.waiting_next_hand OR p.folded OR g.phase = 'showdown' THEN
+    IF pl.status IN ('waiting', 'finished') OR p.spectating OR p.waiting_next_hand OR p.folded OR g.phase IN ('showdown', 'dealer_draw') THEN
       DELETE FROM public.poker_members WHERE lobby_id = v_room AND user_id = p_player_id;
     ELSE
       -- Leaving mid-hand while holding live cards: mark folded immediately if it's their turn, or set left_at
@@ -1627,6 +1992,15 @@ BEGIN
     'sb_user_id', g.sb_user_id,
     'bb_user_id', g.bb_user_id,
     'turn_id', g.turn_id,
+    'dealer_draw_done', g.dealer_draw_done,
+    'dealer_draw_round', g.dealer_draw_round,
+    'dealer_draw_participants', to_jsonb(g.dealer_draw_participants),
+    'dealer_draw_cards', CASE WHEN g.dealer_draw_revealed THEN g.dealer_draw_cards ELSE '{}'::jsonb END,
+    'dealer_draw_prev_cards', g.dealer_draw_prev_cards,
+    'dealer_draw_revealed', g.dealer_draw_revealed,
+    'dealer_draw_tied_ids', to_jsonb(g.dealer_draw_tied_ids),
+    'dealer_draw_winner_id', g.dealer_draw_winner_id,
+    'dealer_draw_stage_at', g.dealer_draw_stage_at,
     'last_event', g.last_event,
     'event_log', g.event_log,
     'showdown_result', g.showdown_result,

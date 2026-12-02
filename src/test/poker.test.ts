@@ -6,7 +6,7 @@ import {
   evaluateFiveCardHand,
   splitPotWithOddChips,
 } from "@/lib/poker/engine";
-import { validatePokerLobbyConfig } from "@/lib/poker/types";
+import { pokerDealerDrawRank, validatePokerLobbyConfig } from "@/lib/poker/types";
 
 // Helper to create card id 0..51: suit 0=♣, 1=♦, 2=♥, 3=♠; rank 1=A, 2..10, 11=J, 12=Q, 13=K
 const card = (suit: 0 | 1 | 2 | 3, value: number) => suit * 13 + (value - 1);
@@ -204,5 +204,18 @@ describe("Poker side pots, odd-chip splits, and betting controls", () => {
     expect(callTurn.canCall).toBe(true);
     expect(callTurn.callAmount).toBe(30);
     expect(callTurn.minTargetBet).toBe(60);
+  });
+
+  it("ranks Poker Dealer Draw cards strictly A (14) > K (13) > ... > 2 ignoring suits", () => {
+    expect(pokerDealerDrawRank(card(0, 1))).toBe(14); // A♣
+    expect(pokerDealerDrawRank(card(2, 1))).toBe(14); // A♥
+    expect(pokerDealerDrawRank(card(3, 13))).toBe(13); // K♠
+    expect(pokerDealerDrawRank(card(1, 12))).toBe(12); // Q♦
+    expect(pokerDealerDrawRank(card(0, 11))).toBe(11); // J♣
+    expect(pokerDealerDrawRank(card(3, 10))).toBe(10); // 10♠
+    expect(pokerDealerDrawRank(card(1, 2))).toBe(2); // 2♦
+    // Ace beats King, King beats Queen, 3 beats 2, suits produce equal ranks
+    expect(pokerDealerDrawRank(card(0, 1))).toBeGreaterThan(pokerDealerDrawRank(card(3, 13)));
+    expect(pokerDealerDrawRank(card(2, 13))).toBe(pokerDealerDrawRank(card(3, 13)));
   });
 });

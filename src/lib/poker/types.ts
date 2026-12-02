@@ -14,7 +14,8 @@ export type PokerLobby = {
   created_at: string;
 };
 
-export type PokerPhase = "waiting" | "preflop" | "flop" | "turn" | "river" | "showdown";
+export type PokerPhase =
+  "waiting" | "dealer_draw" | "preflop" | "flop" | "turn" | "river" | "showdown";
 
 export type PokerActionKind = "sb" | "bb" | "check" | "call" | "bet" | "raise" | "all_in" | "fold";
 
@@ -88,6 +89,15 @@ export type PokerRoom = {
   sb_user_id: string | null;
   bb_user_id: string | null;
   turn_id: string | null;
+  dealer_draw_done?: boolean;
+  dealer_draw_round?: number;
+  dealer_draw_participants?: string[];
+  dealer_draw_cards?: Record<string, number>;
+  dealer_draw_prev_cards?: Record<string, number>;
+  dealer_draw_revealed?: boolean;
+  dealer_draw_tied_ids?: string[];
+  dealer_draw_winner_id?: string | null;
+  dealer_draw_stage_at?: string | null;
   last_event: string | null;
   event_log: PokerEventEntry[];
   showdown_result: PokerShowdownResult | null;
@@ -118,12 +128,19 @@ export const POKER_HAND_NAMES: Record<number, string> = {
 
 export const POKER_PHASE_LABELS: Record<PokerPhase, string> = {
   waiting: "Aguardando",
+  dealer_draw: "Sorteio do Dealer",
   preflop: "Pré-flop",
   flop: "Flop",
   turn: "Turn",
   river: "River",
   showdown: "Showdown",
 };
+
+/** Poker high-card rank for Dealer Draw: Ace (14) > K (13) > ... > 2 (suits ignored). */
+export function pokerDealerDrawRank(cardId: number): number {
+  const mod = ((cardId % 13) + 13) % 13;
+  return mod === 0 ? 14 : mod + 1;
+}
 
 export function validatePokerLobbyConfig(
   startingChips: number,

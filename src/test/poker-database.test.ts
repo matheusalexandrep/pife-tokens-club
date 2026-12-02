@@ -39,6 +39,39 @@ describe.skipIf(!hasDb)("Poker PostgreSQL backend (Neon)", () => {
     return rows[0]!.room;
   }
 
+  async function completeDealerDraw(
+    roomId: string,
+    host: TestPlayer,
+    rigWinner?: { winner: TestPlayer; others: TestPlayer[] },
+  ): Promise<PokerRoom> {
+    if (rigWinner) {
+      // Give winner A♠ (39) and everyone else distinct 2s/3s (1, 14, 27, 40, 2)
+      const rigged: Record<string, number> = { [rigWinner.winner.id]: 39 };
+      const lowCards = [1, 14, 27, 40, 2];
+      rigWinner.others.forEach((op, idx) => {
+        rigged[op.id] = lowCards[idx] ?? 3 + idx;
+      });
+      await sql.query(
+        "UPDATE public.poker_states SET dealer_draw_cards = $1::jsonb WHERE lobby_id = $2::uuid",
+        [JSON.stringify(rigged), roomId],
+      );
+    }
+
+    for (let guard = 0; guard < 10; guard++) {
+      const curr = await roomState(host, roomId);
+      if (curr.phase !== "dealer_draw") return curr;
+      if (!curr.dealer_draw_revealed) {
+        await act(host, "dealer_draw_reveal", roomId);
+      } else if (curr.dealer_draw_winner_id) {
+        await act(host, "begin_after_dealer_draw", roomId);
+        return await roomState(host, roomId);
+      } else {
+        await act(host, "dealer_draw_tiebreak", roomId);
+      }
+    }
+    throw new Error("Dealer draw did not resolve within expected rounds");
+  }
+
   async function createStartedTable(
     players: TestPlayer[],
     opts: {
@@ -46,6 +79,7 @@ describe.skipIf(!hasDb)("Poker PostgreSQL backend (Neon)", () => {
       small_blind?: number;
       big_blind?: number;
       private?: boolean;
+      skipCompleteDraw?: boolean;
     } = {},
   ): Promise<string> {
     const id = await act(players[0]!, "create", null, {
@@ -79,6 +113,12 @@ describe.skipIf(!hasDb)("Poker PostgreSQL backend (Neon)", () => {
     }
 
     await act(players[0]!, "start", id!);
+    if (!opts.skipCompleteDraw) {
+      await completeDealerDraw(id!, players[0]!, {
+        winner: players[0]!,
+        others: players.slice(1),
+      });
+    }
     return id!;
   }
 
@@ -335,5 +375,124 @@ describe.skipIf(!hasDb)("Poker PostgreSQL backend (Neon)", () => {
     );
     const reconnected = await roomState(p2, pokerId);
     expect(reconnected.players.find((pl) => pl.user_id === p2.id)?.left_at).toBeNull();
+  });
+
+  it("runs initial Dealer Draw (A > K > ... > 2, suits ignored, tie-break only for tied, reshuffle 52 cards, proper blinds, no repeat, isolated lobbies)", async () => {
+    // 1. 4-player lobby with forced tie, then Ace wins tie-break!
+    const p1 = makePlayer("Matheus");
+    const p2 = makePlayer("João");
+    const p3 = makePlayer("Pedro");
+    const p4 = makePlayer("Lucas");
+    const room4 = await createStartedTable([p1, p2, p3, p4], { skipCompleteDraw: true });
+
+    // Before reveal: cards are strictly hidden from all clients (closed cards)
+    const closedView = await roomState(p1, room4);
+    expect(closedView.phase).toBe("dealer_draw");
+    expect(closedView.dealer_draw_revealed).toBe(false);
+    expect(closedView.dealer_draw_participants).toHaveLength(4);
+    expect(Object.keys(closedView.dealer_draw_cards ?? {})).toHaveLength(0);
+
+    // Verify server dealt 4 distinct cards from 52-card deck (48 left in deck)
+    const rawState = (await sql.query(
+      "SELECT deck, dealer_draw_cards FROM public.poker_states WHERE lobby_id = $1::uuid",
+      [room4],
+    )) as Array<{ deck: number[]; dealer_draw_cards: Record<string, number> }>;
+    expect(rawState[0]!.deck).toHaveLength(48);
+    expect(Object.keys(rawState[0]!.dealer_draw_cards)).toHaveLength(4);
+    expect(
+      new Set([...rawState[0]!.deck, ...Object.values(rawState[0]!.dealer_draw_cards)]).size,
+    ).toBe(52);
+
+    // Force a tie on King between p2 (K♥ = 38) and p3 (K♠ = 51); p1 has Q♦ (24), p4 has 10♣ (9)
+    await sql.query(
+      "UPDATE public.poker_states SET dealer_draw_cards = $1::jsonb WHERE lobby_id = $2::uuid",
+      [
+        JSON.stringify({
+          [p1.id]: 24,
+          [p2.id]: 38,
+          [p3.id]: 51,
+          [p4.id]: 9,
+        }),
+        room4,
+      ],
+    );
+
+    // Simultaneous reveal -> tie detected ONLY between p2 & p3 (suits do NOT break tie!)
+    await act(p1, "dealer_draw_reveal", room4);
+    const revealedTie = await roomState(p2, room4);
+    expect(revealedTie.dealer_draw_revealed).toBe(true);
+    expect(revealedTie.dealer_draw_winner_id).toBeNull();
+    expect(revealedTie.dealer_draw_tied_ids).toEqual([p2.id, p3.id]);
+    expect(revealedTie.dealer_draw_cards?.[p2.id]).toBe(38);
+    expect(revealedTie.dealer_draw_cards?.[p3.id]).toBe(51);
+
+    // Tie-break deals new closed cards EXCLUSIVELY to p2 & p3 (round 2)
+    await act(p1, "dealer_draw_tiebreak", room4);
+    const tieDealt = await roomState(p1, room4);
+    expect(tieDealt.dealer_draw_round).toBe(2);
+    expect(tieDealt.dealer_draw_revealed).toBe(false);
+    expect(tieDealt.dealer_draw_participants).toEqual([p2.id, p3.id]);
+    expect(Object.keys(tieDealt.dealer_draw_cards ?? {})).toHaveLength(0);
+
+    // Rig tie-break: p3 gets Ace of Clubs (0 -> rank 14), p2 gets King of Diamonds (25 -> rank 13) -> Ace beats King!
+    await sql.query(
+      "UPDATE public.poker_states SET dealer_draw_cards = $1::jsonb WHERE lobby_id = $2::uuid",
+      [JSON.stringify({ [p2.id]: 25, [p3.id]: 0 }), room4],
+    );
+    await act(p1, "dealer_draw_reveal", room4);
+    const resolved = await roomState(p4, room4);
+    expect(resolved.dealer_draw_revealed).toBe(true);
+    expect(resolved.dealer_draw_winner_id).toBe(p3.id);
+    expect(resolved.dealer_seat).toBe(2); // p3 is seat 2
+    expect(resolved.dealer_draw_done).toBe(true);
+    expect(resolved.last_event).toContain(`${p3.name} venceu o sorteio`);
+
+    // Begin Hand #1 -> full 52-card reshuffle, Dealer = p3 (seat 2), SB = p4 (seat 3), BB = p1 (seat 0), first to act = p2 (seat 1)!
+    await act(p1, "begin_after_dealer_draw", room4);
+    const hand1 = await roomState(p1, room4);
+    expect(hand1.phase).toBe("preflop");
+    expect(hand1.hand_number).toBe(1);
+    expect(hand1.dealer_seat).toBe(2); // p3
+    expect(hand1.sb_user_id).toBe(p4.id); // seat 3
+    expect(hand1.bb_user_id).toBe(p1.id); // seat 0
+    expect(hand1.turn_id).toBe(p2.id); // seat 1 (UTG clockwise after BB — NOT necessarily Dealer!)
+
+    // Verify full 52-card integrity after reshuffle (8 dealt hole cards + 44 in deck = 52 unique)
+    const hand1Db = (await sql.query(
+      "SELECT deck FROM public.poker_states WHERE lobby_id = $1::uuid",
+      [room4],
+    )) as Array<{ deck: number[] }>;
+    const dealtHands = (await sql.query(
+      "SELECT hand FROM public.poker_members WHERE lobby_id = $1::uuid",
+      [room4],
+    )) as Array<{ hand: number[] }>;
+    const all52 = [...hand1Db[0]!.deck, ...dealtHands.flatMap((r) => r.hand)];
+    expect(all52).toHaveLength(52);
+    expect(new Set(all52).size).toBe(52);
+
+    // Finish Hand #1 via folds -> Hand #2 rotates Dealer clockwise (seat 2 -> seat 3) WITHOUT repeating Dealer Draw!
+    await act(p2, "fold", room4);
+    await act(p3, "fold", room4);
+    await act(p4, "fold", room4);
+    await act(p1, "next_hand", room4);
+    const hand2 = await roomState(p1, room4);
+    expect(hand2.phase).toBe("preflop");
+    expect(hand2.hand_number).toBe(2);
+    expect(hand2.dealer_seat).toBe(3); // clockwise from 2 -> 3
+    expect(hand2.dealer_draw_done).toBe(true);
+
+    // 2. Simultaneous independent 6-player lobby runs its own Dealer Draw cleanly
+    const sixPlayers = Array.from({ length: 6 }, (_, i) => makePlayer(`Jog${i + 1}`));
+    const room6 = await createStartedTable(sixPlayers, { skipCompleteDraw: true });
+    const draw6 = await roomState(sixPlayers[0]!, room6);
+    expect(draw6.phase).toBe("dealer_draw");
+    expect(draw6.dealer_draw_participants).toHaveLength(6);
+    const started6 = await completeDealerDraw(room6, sixPlayers[0]!);
+    expect(started6.phase).toBe("preflop");
+    expect(started6.hand_number).toBe(1);
+    expect(started6.dealer_draw_done).toBe(true);
+    // Room 4 remained completely unaffected
+    const checkRoom4 = await roomState(p1, room4);
+    expect(checkRoom4.hand_number).toBe(2);
   });
 });
