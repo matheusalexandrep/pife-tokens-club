@@ -411,18 +411,12 @@ DECLARE
   hands_arr jsonb := '[]'::jsonb;
   winners_arr jsonb := '[]'::jsonb;
   best_score bigint;
-  winner_ids uuid[];
   w_uid uuid;
-  w_cnt integer;
-  base_share integer;
-  rem integer;
-  payout integer;
-  w_idx integer;
   w_name text;
   w_hand_name text;
   w_best_cards jsonb;
-  won_by_user jsonb := '{}'::jsonb;
-  win_hand_by_user jsonb := '{}'::jsonb;
+  w_new_chips integer;
+  primary_winner jsonb := NULL;
   sole_uid uuid;
   sole_name text;
   final_pot integer;
@@ -430,6 +424,11 @@ DECLARE
 BEGIN
   SELECT * INTO pl FROM public.poker_lobbies WHERE id = p_room;
   SELECT * INTO g FROM public.poker_states WHERE lobby_id = p_room;
+
+  -- Idempotency guard: prevent duplicate Showdown payouts for the same hand
+  IF g.lobby_id IS NULL OR g.phase = 'showdown' THEN
+    RETURN;
+  END IF;
 
   pots := public.poker_build_side_pots(p_room, true);
   SELECT * INTO g FROM public.poker_states WHERE lobby_id = p_room;
@@ -448,25 +447,25 @@ BEGIN
     IF sole_uid IS NOT NULL AND final_pot > 0 THEN
       UPDATE public.poker_members
       SET chips = chips + final_pot
-      WHERE lobby_id = p_room AND user_id = sole_uid;
+      WHERE lobby_id = p_room AND user_id = sole_uid
+      RETURNING chips INTO w_new_chips;
 
-      won_by_user := jsonb_build_object(sole_uid::text, final_pot);
-      winners_arr := jsonb_build_array(
-        jsonb_build_object(
-          'user_id', sole_uid,
-          'player_name', sole_name,
-          'amount', final_pot,
-          'hand_name', 'Desistência dos oponentes',
-          'best_cards', '[]'::jsonb,
-          'pot_index', 0
-        )
+      primary_winner := jsonb_build_object(
+        'user_id', sole_uid,
+        'player_name', sole_name,
+        'amount', final_pot,
+        'hand_name', 'Desistência dos oponentes',
+        'best_cards', '[]'::jsonb,
+        'pot_index', 0,
+        'new_chips', w_new_chips
       );
-      summary_text := sole_name || ' venceu o pote de ' || final_pot || ' fichas por desistência';
+      winners_arr := jsonb_build_array(primary_winner);
+      summary_text := upper(sole_name) || ' VENCEU A MÃO! (+' || final_pot || ' fichas por desistência)';
     ELSE
       summary_text := 'Mão encerrada';
     END IF;
   ELSE
-    -- Evaluate all non-folded contenders
+    -- Evaluate all active (non-folded) contenders using all 7 cards (2 hole + 5 community)
     FOR m IN
       SELECT *
       FROM public.poker_members
@@ -492,7 +491,8 @@ BEGIN
       );
     END LOOP;
 
-    -- Distribute each pot (main + side pots) deterministically
+    -- Award EACH pot (Main Pot + Side Pots) integrally to STRICTLY ONE single winner (NEVER split!)
+    -- Ranking: 1) Best 5-card hand + full kickers (score DESC), 2) Exact tie only -> closest clockwise to Dealer button
     FOR pot_elem IN SELECT value FROM jsonb_array_elements(pots) LOOP
       pot_amt := (pot_elem->>'amount')::int;
       SELECT coalesce(array_agg(v::uuid), '{}') INTO elig_ids
@@ -510,73 +510,68 @@ BEGIN
         END IF;
       END LOOP;
 
-      -- Order tied winners clockwise starting from first seat strictly to the left of dealer
-      SELECT coalesce(
-        array_agg(pm.user_id ORDER BY ((pm.seat - coalesce(g.dealer_seat, 0) - 1 + pl.capacity * 2) % pl.capacity) ASC),
-        '{}'
-      ) INTO winner_ids
+      -- Pick STRICTLY ONE winner for this pot: highest hand+kickers score, breaking exact ties clockwise from Dealer
+      SELECT pm.user_id, pm.player_name INTO w_uid, w_name
       FROM public.poker_members pm
       WHERE pm.lobby_id = p_room
         AND pm.user_id = ANY(elig_ids)
-        AND ((eval_map->(pm.user_id::text)->>'score')::bigint) = best_score;
+        AND ((eval_map->(pm.user_id::text)->>'score')::bigint) = best_score
+      ORDER BY ((pm.seat - coalesce(g.dealer_seat, 0) - 1 + pl.capacity * 2) % pl.capacity) ASC
+      LIMIT 1;
 
-      w_cnt := cardinality(winner_ids);
-      IF w_cnt > 0 THEN
-        base_share := pot_amt / w_cnt;
-        rem := pot_amt % w_cnt;
-        w_idx := 0;
+      IF w_uid IS NOT NULL THEN
+        UPDATE public.poker_members
+        SET chips = chips + pot_amt
+        WHERE lobby_id = p_room AND user_id = w_uid
+        RETURNING chips INTO w_new_chips;
 
-        FOREACH w_uid IN ARRAY winner_ids LOOP
-          payout := base_share + CASE WHEN w_idx < rem THEN 1 ELSE 0 END;
-          w_idx := w_idx + 1;
+        w_hand_name := eval_map->(w_uid::text)->>'name';
+        w_best_cards := eval_map->(w_uid::text)->'best_cards';
 
-          UPDATE public.poker_members
-          SET chips = chips + payout
-          WHERE lobby_id = p_room AND user_id = w_uid;
-
-          SELECT player_name INTO w_name
-          FROM public.poker_members
-          WHERE lobby_id = p_room AND user_id = w_uid;
-
-          w_hand_name := eval_map->(w_uid::text)->>'name';
-          w_best_cards := eval_map->(w_uid::text)->'best_cards';
-
-          won_by_user := jsonb_set(
-            won_by_user,
-            ARRAY[w_uid::text],
-            to_jsonb(coalesce((won_by_user->>w_uid::text)::int, 0) + payout)
+        IF pot_idx = 0 THEN
+          primary_winner := jsonb_build_object(
+            'user_id', w_uid,
+            'player_name', w_name,
+            'amount', pot_amt,
+            'hand_name', w_hand_name,
+            'best_cards', w_best_cards,
+            'pot_index', 0,
+            'new_chips', w_new_chips
           );
-          win_hand_by_user := jsonb_set(
-            win_hand_by_user,
-            ARRAY[w_uid::text],
-            jsonb_build_object(
-              'category', (eval_map->(w_uid::text)->>'category')::int,
-              'name', w_hand_name
-            )
+        ELSIF primary_winner IS NOT NULL AND (primary_winner->>'user_id')::uuid = w_uid THEN
+          -- Same winner took both Main Pot and Side Pot: keep primary_winner total updated
+          primary_winner := jsonb_set(
+            jsonb_set(
+              primary_winner,
+              '{amount}',
+              to_jsonb(((primary_winner->>'amount')::int) + pot_amt)
+            ),
+            '{new_chips}',
+            to_jsonb(w_new_chips)
           );
+        END IF;
 
-          winners_arr := winners_arr || jsonb_build_array(
-            jsonb_build_object(
-              'user_id', w_uid,
-              'player_name', w_name,
-              'amount', payout,
-              'hand_name', w_hand_name,
-              'best_cards', w_best_cards,
-              'pot_index', pot_idx
-            )
-          );
-        END LOOP;
+        winners_arr := winners_arr || jsonb_build_array(
+          jsonb_build_object(
+            'user_id', w_uid,
+            'player_name', w_name,
+            'amount', pot_amt,
+            'hand_name', w_hand_name,
+            'best_cards', w_best_cards,
+            'pot_index', pot_idx,
+            'new_chips', w_new_chips
+          )
+        );
       END IF;
 
       pot_idx := pot_idx + 1;
     END LOOP;
 
-    SELECT string_agg(
-      (elem->>'player_name') || ' (+' || (elem->>'amount') || ' · ' || (elem->>'hand_name') || ')',
-      ', '
-    ) INTO summary_text
-    FROM jsonb_array_elements(winners_arr) elem;
-    summary_text := 'Showdown: ' || coalesce(summary_text, 'Mão encerrada');
+    IF primary_winner IS NOT NULL THEN
+      summary_text := upper(primary_winner->>'player_name') || ' VENCEU A MÃO! (+' || (primary_winner->>'amount') || ' fichas · ' || (primary_winner->>'hand_name') || ')';
+    ELSE
+      summary_text := 'Mão encerrada';
+    END IF;
   END IF;
 
   -- Immediately disqualify players whose chip stack reached 0
@@ -594,6 +589,7 @@ BEGIN
     side_pots = pots,
     showdown_result = jsonb_build_object(
       'reason', p_reason,
+      'primary_winner', primary_winner,
       'winners', winners_arr,
       'hands', hands_arr,
       'pots', pots

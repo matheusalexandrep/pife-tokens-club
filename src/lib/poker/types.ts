@@ -51,6 +51,7 @@ export type PokerShowdownWinner = {
   hand_name: string;
   best_cards: number[];
   pot_index: number;
+  new_chips?: number;
 };
 
 export type PokerShowdownHand = {
@@ -65,6 +66,7 @@ export type PokerShowdownHand = {
 
 export type PokerShowdownResult = {
   reason: "showdown" | "fold";
+  primary_winner?: PokerShowdownWinner | null;
   winners: PokerShowdownWinner[];
   hands: PokerShowdownHand[];
   pots: PokerSidePot[];

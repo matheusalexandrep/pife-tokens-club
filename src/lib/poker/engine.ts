@@ -190,30 +190,52 @@ export function calculateSidePots(contributors: readonly SidePotContributor[]): 
   return { pots, refunds };
 }
 
-export function splitPotWithOddChips(
-  amount: number,
-  winnerIds: readonly string[],
-  seatsByUser: Record<string, number>,
+export type ShowdownContender = {
+  user_id: string;
+  seat: number;
+  hand: readonly number[];
+};
+
+/**
+ * Centralized single-winner Showdown evaluator for a pot:
+ * 1) Evaluates all 7 cards (2 hole + 5 community) for each eligible contender.
+ * 2) Selects strictly ONE winner with highest full hand+kicker score.
+ * 3) On an exact 5-card + kickers tie only, awards 100% of the pot to the contender
+ *    closest clockwise from the Dealer button (never splits the pot, never uses suits).
+ */
+export function resolvePotWinner(
+  potAmount: number,
+  contenders: readonly ShowdownContender[],
+  community: readonly number[],
   dealerSeat: number,
   capacity: number,
-): Record<string, number> {
-  if (winnerIds.length === 0 || amount <= 0) return {};
-  const ordered = [...winnerIds].sort((a, b) => {
-    const seatA = seatsByUser[a] ?? 0;
-    const seatB = seatsByUser[b] ?? 0;
-    const distA = (seatA - dealerSeat - 1 + capacity * 2) % capacity;
-    const distB = (seatB - dealerSeat - 1 + capacity * 2) % capacity;
+): { winnerId: string; amount: number; evaluated: EvaluatedPokerHand } | null {
+  if (contenders.length === 0 || potAmount <= 0 || community.length < 5) return null;
+
+  const scored = contenders
+    .map((c) => {
+      const evaluated = evaluateBestPokerHand([...c.hand, ...community]);
+      return evaluated ? { ...c, evaluated } : null;
+    })
+    .filter((x): x is ShowdownContender & { evaluated: EvaluatedPokerHand } => x !== null);
+
+  if (scored.length === 0) return null;
+
+  scored.sort((a, b) => {
+    if (b.evaluated.score !== a.evaluated.score) {
+      return b.evaluated.score - a.evaluated.score;
+    }
+    const distA = (a.seat - dealerSeat - 1 + capacity * 2) % capacity;
+    const distB = (b.seat - dealerSeat - 1 + capacity * 2) % capacity;
     return distA - distB;
   });
 
-  const base = Math.floor(amount / ordered.length);
-  const remainder = amount % ordered.length;
-  const payouts: Record<string, number> = {};
-  for (let i = 0; i < ordered.length; i++) {
-    const uid = ordered[i]!;
-    payouts[uid] = base + (i < remainder ? 1 : 0);
-  }
-  return payouts;
+  const best = scored[0]!;
+  return {
+    winnerId: best.user_id,
+    amount: potAmount,
+    evaluated: best.evaluated,
+  };
 }
 
 export function computeAvailablePokerActions(params: {

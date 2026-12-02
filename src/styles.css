@@ -3245,6 +3245,50 @@
   flex-shrink: 0;
 }
 
+.poker-showdown-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(243, 210, 122, 0.28), rgba(212, 175, 55, 0.14));
+  border: 2px solid #f3d27a;
+  color: #fde68a;
+  font-size: 13px;
+  font-weight: 800;
+  flex-shrink: 0;
+  box-shadow: 0 0 14px rgba(243, 210, 122, 0.3);
+}
+
+.poker-showdown-best-cards {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.poker-showdown-mini-card,
+.poker-showdown-mini-card .playing-card {
+  width: 36px !important;
+  height: 52px !important;
+  pointer-events: none;
+}
+
+.poker-showdown-mini-card .card-rank {
+  font-size: 10px !important;
+}
+
+.poker-showdown-mini-card .card-corner-suit {
+  font-size: 8px !important;
+}
+
+.poker-showdown-mini-card .card-pip-field,
+.poker-showdown-mini-card .card-court-box,
+.poker-showdown-mini-card .card-ace-mark {
+  display: none !important;
+}
+
 .poker-player-dock {
   max-width: 900px;
   margin: 6px auto 0;

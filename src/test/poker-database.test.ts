@@ -295,7 +295,7 @@ describe.skipIf(!hasDb)("Poker PostgreSQL backend (Neon)", () => {
     expect(chipsA + chipsB + chipsC).toBe(900);
   });
 
-  it("splits tied pot evenly with deterministic odd-chip award left of dealer, and runs alongside Pife simultaneously", async () => {
+  it("awards 100% of pot to strictly ONE winner on exact tie (clockwise from Dealer, no split, no duplicate payout) and runs alongside Pife simultaneously", async () => {
     const p1 = makePlayer("Eva");
     const p2 = makePlayer("Fabio");
     const pokerId = await createStartedTable([p1, p2], {
@@ -324,23 +324,18 @@ describe.skipIf(!hasDb)("Poker PostgreSQL backend (Neon)", () => {
     const pifeId = pifeRows[0]!.id;
     createdPifeLobbies.push(pifeId);
 
-    // Rig exact tie on the board (A-K-Q-J-10 rainbow straight on board) with an ODD pot (201 chips)
+    // Rig exact tie on the board (A-K-Q-J-10 rainbow straight on board) with pot = 201 chips
     await sql.query(
       "UPDATE public.poker_members SET chips = 900, round_bet = 100, hand_bet = 100, acted = true, hand = ARRAY[1, 15] WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
       [pokerId, p1.id],
     );
-    await sql.query(
-      "UPDATE public.poker_members SET chips = 899, round_bet = 101, hand_bet = 101, acted = true, hand = ARRAY[2, 16] WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
-      [pokerId, p2.id],
-    );
-    // Make both contribute 100.5? Wait: use a 3rd folded dead chip (1 chip) so both put 100 into a 201 pot!
     await sql.query(
       `INSERT INTO public.poker_members(lobby_id, user_id, player_name, player_secret, seat, chips, hand_bet, folded, acted)
        VALUES ($1::uuid, $2::uuid, 'Dead', $3::uuid, 2, 999, 1, true, true)`,
       [pokerId, randomUUID(), randomUUID()],
     );
     await sql.query(
-      "UPDATE public.poker_members SET chips = 900, round_bet = 100, hand_bet = 100 WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
+      "UPDATE public.poker_members SET chips = 900, round_bet = 100, hand_bet = 100, acted = true, hand = ARRAY[2, 16] WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
       [pokerId, p2.id],
     );
     await sql.query(
@@ -354,12 +349,21 @@ describe.skipIf(!hasDb)("Poker PostgreSQL backend (Neon)", () => {
       [pokerId, p1.id],
     );
 
-    // p1 checks river -> Showdown tie on 201 pot! Dealer is seat 0 (p1), so seat 1 (p2) gets odd chip (101 vs 100)!
+    // p1 checks river -> Exact tie on 201 pot! Dealer is seat 0 (p1), so seat 1 (p2) is closest clockwise from Dealer and wins 100% (201 chips, NO split!)
     await act(p1, "check", pokerId);
     const fin = await roomState(p1, pokerId);
     expect(fin.phase).toBe("showdown");
-    expect(fin.players.find((pl) => pl.user_id === p2.id)?.chips).toBe(1001);
-    expect(fin.players.find((pl) => pl.user_id === p1.id)?.chips).toBe(1000);
+    expect(fin.showdown_result?.winners).toHaveLength(1);
+    expect(fin.showdown_result?.primary_winner?.user_id).toBe(p2.id);
+    expect(fin.showdown_result?.primary_winner?.amount).toBe(201);
+    expect(fin.players.find((pl) => pl.user_id === p2.id)?.chips).toBe(1101);
+    expect(fin.players.find((pl) => pl.user_id === p1.id)?.chips).toBe(900);
+
+    // Idempotency guard: invoking poker_settle_showdown again must NEVER duplicate payout!
+    await sql.query("SELECT public.poker_settle_showdown($1::uuid, 'showdown')", [pokerId]);
+    const afterDupCall = await roomState(p1, pokerId);
+    expect(afterDupCall.players.find((pl) => pl.user_id === p2.id)?.chips).toBe(1101);
+    expect(afterDupCall.players.find((pl) => pl.user_id === p1.id)?.chips).toBe(900);
 
     // Verify simultaneous Pife lobby was completely unaffected
     const pifeCheck = (await sql.query("SELECT id, name FROM public.lobbies WHERE id = $1::uuid", [
@@ -551,5 +555,45 @@ describe.skipIf(!hasDb)("Poker PostgreSQL backend (Neon)", () => {
     const all52 = [...deckRow[0]!.deck, ...handsRows.flatMap((r) => r.hand)];
     expect(all52).toHaveLength(52);
     expect(new Set(all52).size).toBe(52);
+  });
+
+  it("compares kickers accurately in PostgreSQL Showdown and pays 100% of pot to the sole winner", async () => {
+    const p1 = makePlayer("Matheus");
+    const p2 = makePlayer("João");
+    const roomId = await createStartedTable([p1, p2], {
+      starting_chips: 1000,
+      small_blind: 10,
+      big_blind: 20,
+    });
+
+    // Both hold Pair of Kings:
+    // Board: K♥ (38), 9♠ (47), 6♣ (5), 4♦ (16), 2♥ (27)
+    // p1 holds K♣ (12) + A♦ (13) -> Pair of Kings, Ace kicker
+    // p2 holds K♠ (51) + Q♣ (11) -> Pair of Kings, Queen kicker
+    await sql.query(
+      "UPDATE public.poker_members SET chips = 900, round_bet = 100, hand_bet = 100, acted = false, hand = ARRAY[12, 13] WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
+      [roomId, p1.id],
+    );
+    await sql.query(
+      "UPDATE public.poker_members SET chips = 900, round_bet = 100, hand_bet = 100, acted = true, hand = ARRAY[51, 11] WHERE lobby_id = $1::uuid AND user_id = $2::uuid",
+      [roomId, p2.id],
+    );
+    await sql.query(
+      `UPDATE public.poker_states
+       SET phase = 'river', community = ARRAY[38, 47, 5, 16, 27], pot = 200, current_bet = 100, dealer_seat = 0, turn_id = $2::uuid
+       WHERE lobby_id = $1::uuid`,
+      [roomId, p1.id],
+    );
+
+    await act(p1, "check", roomId);
+    const fin = await roomState(p1, roomId);
+    expect(fin.phase).toBe("showdown");
+    expect(fin.showdown_result?.winners).toHaveLength(1);
+    expect(fin.showdown_result?.primary_winner?.user_id).toBe(p1.id);
+    expect(fin.showdown_result?.primary_winner?.hand_name).toBe("Um Par");
+    expect(fin.showdown_result?.primary_winner?.amount).toBe(200);
+    expect(fin.showdown_result?.primary_winner?.best_cards).toHaveLength(5);
+    expect(fin.players.find((pl) => pl.user_id === p1.id)?.chips).toBe(1100);
+    expect(fin.players.find((pl) => pl.user_id === p2.id)?.chips).toBe(900);
   });
 });

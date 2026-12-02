@@ -222,16 +222,16 @@ function PokerRoomPage() {
     ],
   );
 
-  // Keep bet slider/input clamped to valid range whenever turn or current_bet changes
+  // Always start bet slider/input at the minimum valid bet whenever a new betting turn begins
+  const betTurnKey =
+    actions.canBetOrRaise && room
+      ? `${room.hand_number}:${room.phase}:${room.current_bet}:${room.updated_at}`
+      : null;
+
   useEffect(() => {
-    if (!actions.canBetOrRaise) return;
-    setBetInput((curr) => {
-      if (curr < actions.minTargetBet || curr > actions.maxTargetBet) {
-        return actions.minTargetBet;
-      }
-      return curr;
-    });
-  }, [actions.canBetOrRaise, actions.maxTargetBet, actions.minTargetBet]);
+    if (!betTurnKey) return;
+    setBetInput(actions.minTargetBet);
+  }, [betTurnKey, actions.minTargetBet]);
 
   // Sound & animation cues for card deals, community reveals, pot growth, turn alerts, and Showdown wins
   useEffect(() => {
@@ -311,23 +311,26 @@ function PokerRoomPage() {
     return evaluateBestPokerHand([...own.hand, ...room.community]);
   }, [own, room]);
 
+  const primaryWinner = useMemo(() => {
+    if (room?.phase !== "showdown" || !room.showdown_result) return null;
+    return room.showdown_result.primary_winner ?? room.showdown_result.winners[0] ?? null;
+  }, [room?.phase, room?.showdown_result]);
+
   const winnerIds = useMemo(() => {
     const set = new Set<string>();
-    if (room?.phase === "showdown" && room.showdown_result) {
-      for (const w of room.showdown_result.winners) set.add(w.user_id);
+    if (primaryWinner) {
+      set.add(primaryWinner.user_id);
     }
     return set;
-  }, [room?.phase, room?.showdown_result]);
+  }, [primaryWinner]);
 
   const winningCardSet = useMemo(() => {
     const set = new Set<number>();
-    if (room?.phase === "showdown" && room.showdown_result) {
-      for (const w of room.showdown_result.winners) {
-        for (const c of w.best_cards) set.add(c);
-      }
+    if (primaryWinner) {
+      for (const c of primaryWinner.best_cards) set.add(c);
     }
     return set;
-  }, [room?.phase, room?.showdown_result]);
+  }, [primaryWinner]);
 
   const runAction = useCallback(
     async (
@@ -972,60 +975,99 @@ function PokerRoomPage() {
                 </div>
               </div>
 
-              {/* Showdown Banner */}
+              {/* Showdown Banner — Single Primary Winner */}
               {room.lobby.status === "playing" &&
                 room.phase === "showdown" &&
-                room.showdown_result && (
-                  <div className="poker-showdown-banner mt-4">
-                    <div className="flex flex-wrap items-center justify-between gap-4">
-                      <div className="flex items-start gap-3">
-                        <span className="poker-showdown-icon">
-                          <Trophy size={22} />
-                        </span>
-                        <div>
-                          <span className="eyebrow">
-                            {room.showdown_result.reason === "fold"
-                              ? "VITÓRIA POR DESISTÊNCIA"
-                              : "SHOWDOWN · RESULTADO DA MÃO"}
+                room.showdown_result &&
+                primaryWinner &&
+                (() => {
+                  const winnerPlayer = room.players.find(
+                    (pl) => pl.user_id === primaryWinner.user_id,
+                  );
+                  const updatedBalance = primaryWinner.new_chips ?? winnerPlayer?.chips ?? null;
+                  const sidePotWins = room.showdown_result.winners.filter(
+                    (w) => w.pot_index > 0 && w.user_id !== primaryWinner.user_id,
+                  );
+                  return (
+                    <div className="poker-showdown-banner mt-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="poker-showdown-avatar" aria-hidden="true">
+                            {playerInitials(primaryWinner.player_name)}
                           </span>
-                          <h2 className="text-lg font-semibold text-foreground mt-0.5">
-                            {room.showdown_result.winners
-                              .map(
-                                (w) =>
-                                  `${w.player_name} ganhou ${tokenFormat(w.amount)} fichas (${w.hand_name})`,
-                              )
-                              .join(" · ")}
-                          </h2>
-                          {room.showdown_result.hands.length > 0 && (
-                            <p className="text-xs text-muted-foreground mt-1">
-                              Mãos no Showdown:{" "}
-                              {room.showdown_result.hands
-                                .map((h) => `${h.player_name}: ${h.hand_name}`)
-                                .join(" | ")}
+                          <div className="min-w-0">
+                            <span className="eyebrow flex items-center gap-1.5">
+                              <Trophy size={12} className="text-gold" />
+                              {room.showdown_result.reason === "fold"
+                                ? "VITÓRIA POR DESISTÊNCIA"
+                                : "SHOWDOWN · VENCEDOR DA MÃO"}
+                            </span>
+                            <h2 className="text-base sm:text-lg font-bold text-foreground mt-0.5 truncate">
+                              {primaryWinner.player_name.toUpperCase()} VENCEU A MÃO!
+                            </h2>
+                            <p className="text-xs text-muted-foreground mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                              <strong className="text-gold">
+                                +{tokenFormat(primaryWinner.amount)} fichas
+                              </strong>
+                              <span>·</span>
+                              <span className="text-foreground font-medium">
+                                {primaryWinner.hand_name}
+                              </span>
+                              {updatedBalance !== null && (
+                                <>
+                                  <span>·</span>
+                                  <span>Saldo: {tokenFormat(updatedBalance)} fichas</span>
+                                </>
+                              )}
                             </p>
+                          </div>
+                        </div>
+
+                        {primaryWinner.best_cards.length === 5 && (
+                          <div
+                            className="poker-showdown-best-cards"
+                            aria-label="Cinco cartas vencedoras"
+                          >
+                            {primaryWinner.best_cards.map((cardId) => (
+                              <div key={cardId} className="poker-showdown-mini-card">
+                                <PlayingCard id={cardId} interactive3d={false} />
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          {nextHandSecs !== null && (
+                            <span className="text-xs text-muted-foreground">
+                              Próxima em{" "}
+                              <strong className="text-foreground">{nextHandSecs}s</strong>
+                            </span>
                           )}
+                          <Button
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => runAction("next_hand")}
+                            className="gap-1.5"
+                          >
+                            <RotateCw size={13} />
+                            Próxima mão
+                          </Button>
                         </div>
                       </div>
-                      <div className="flex items-center gap-3">
-                        {nextHandSecs !== null && (
-                          <span className="text-xs text-muted-foreground">
-                            Próxima mão em{" "}
-                            <strong className="text-foreground">{nextHandSecs}s</strong>
-                          </span>
-                        )}
-                        <Button
-                          size="sm"
-                          disabled={busy}
-                          onClick={() => runAction("next_hand")}
-                          className="gap-1.5"
-                        >
-                          <RotateCw size={14} />
-                          Próxima mão
-                        </Button>
-                      </div>
+
+                      {sidePotWins.length > 0 && (
+                        <p className="text-[11px] text-muted-foreground mt-2 pt-2 border-t border-border/50">
+                          {sidePotWins
+                            .map(
+                              (w) =>
+                                `Pote secundário #${w.pot_index}: ${w.player_name} (+${tokenFormat(w.amount)} fichas · ${w.hand_name})`,
+                            )
+                            .join(" · ")}
+                        </p>
+                      )}
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
               {/* Turn Status Banner (compact single-row strip during active betting streets) */}
               {room.lobby.status === "playing" &&

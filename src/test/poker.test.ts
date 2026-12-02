@@ -4,7 +4,7 @@ import {
   computeAvailablePokerActions,
   evaluateBestPokerHand,
   evaluateFiveCardHand,
-  splitPotWithOddChips,
+  resolvePotWinner,
 } from "@/lib/poker/engine";
 import {
   buildOrderedPokerSeats,
@@ -129,28 +129,139 @@ describe("Poker hand evaluator (10 rankings & kickers)", () => {
     }
   });
 
-  it("compares kickers accurately and treats identical ranks of different suits as exact ties", () => {
-    const pairAcesKingKicker = evaluateBestPokerHand([
-      card(0, 1),
+  it("compares same-category hands and all kickers (Pairs, Two Pair, Trips, Straights, Flushes, Full House)", () => {
+    // 1. One Pair kickers: Pair of Kings -> 1st kicker A > Q, then 3rd kicker 7 > 6
+    const pairK_AKicker = evaluateBestPokerHand([
+      card(0, 13),
+      card(1, 1),
+      card(2, 13),
+      card(3, 9),
+      card(0, 7),
+      card(1, 4),
+      card(2, 2),
+    ])!;
+    const pairK_QKicker = evaluateBestPokerHand([
+      card(3, 13),
+      card(0, 12),
+      card(2, 13),
+      card(3, 9),
+      card(0, 7),
+      card(1, 4),
+      card(2, 2),
+    ])!;
+    expect(pairK_AKicker.name).toBe("Um Par");
+    expect(pairK_AKicker.score).toBeGreaterThan(pairK_QKicker.score);
+
+    const pairK_3rdKicker7 = evaluateFiveCardHand([
+      card(0, 13),
       card(1, 13),
       card(2, 1),
-      card(3, 9),
-      card(0, 6),
-      card(1, 4),
-      card(2, 2),
-    ])!;
-    const pairAcesQueenKicker = evaluateBestPokerHand([
-      card(3, 1),
-      card(0, 12),
+      card(3, 10),
+      card(0, 7),
+    ]);
+    const pairK_3rdKicker6 = evaluateFiveCardHand([
+      card(0, 13),
+      card(1, 13),
       card(2, 1),
-      card(3, 9),
-      card(0, 6),
-      card(1, 4),
-      card(2, 2),
-    ])!;
-    expect(pairAcesKingKicker.score).toBeGreaterThan(pairAcesQueenKicker.score);
+      card(3, 10),
+      card(1, 6),
+    ]);
+    expect(pairK_3rdKicker7.score).toBeGreaterThan(pairK_3rdKicker6.score);
 
-    // Same board plays all 5 community cards -> exact tie regardless of hole suits
+    // 2. Two Pair: higher pair > lower pair > kicker
+    const twoPair_AA_KK_Q = evaluateFiveCardHand([
+      card(0, 1),
+      card(1, 1),
+      card(2, 13),
+      card(3, 13),
+      card(0, 12),
+    ]);
+    const twoPair_AA_KK_J = evaluateFiveCardHand([
+      card(0, 1),
+      card(1, 1),
+      card(2, 13),
+      card(3, 13),
+      card(1, 11),
+    ]);
+    const twoPair_AA_QQ_A = evaluateFiveCardHand([
+      card(0, 1),
+      card(1, 1),
+      card(2, 12),
+      card(3, 12),
+      card(0, 13),
+    ]);
+    expect(twoPair_AA_KK_Q.score).toBeGreaterThan(twoPair_AA_KK_J.score);
+    expect(twoPair_AA_KK_J.score).toBeGreaterThan(twoPair_AA_QQ_A.score);
+
+    // 3. Three of a Kind: trips rank then kickers
+    const trips8_A_K = evaluateFiveCardHand([
+      card(0, 8),
+      card(1, 8),
+      card(2, 8),
+      card(3, 1),
+      card(0, 13),
+    ]);
+    const trips8_A_Q = evaluateFiveCardHand([
+      card(0, 8),
+      card(1, 8),
+      card(2, 8),
+      card(3, 1),
+      card(1, 12),
+    ]);
+    expect(trips8_A_K.score).toBeGreaterThan(trips8_A_Q.score);
+
+    // 4. Straights: higher top card wins
+    const straight10High = evaluateFiveCardHand([
+      card(0, 10),
+      card(1, 9),
+      card(2, 8),
+      card(3, 7),
+      card(0, 6),
+    ]);
+    const straight9High = evaluateFiveCardHand([
+      card(0, 9),
+      card(1, 8),
+      card(2, 7),
+      card(3, 6),
+      card(1, 5),
+    ]);
+    expect(straight10High.score).toBeGreaterThan(straight9High.score);
+
+    // 5. Flushes: descending card comparison
+    const flushAKJ92 = evaluateFiveCardHand([
+      card(2, 1),
+      card(2, 13),
+      card(2, 11),
+      card(2, 9),
+      card(2, 2),
+    ]);
+    const flushAKJ82 = evaluateFiveCardHand([
+      card(3, 1),
+      card(3, 13),
+      card(3, 11),
+      card(3, 8),
+      card(3, 2),
+    ]);
+    expect(flushAKJ92.score).toBeGreaterThan(flushAKJ82.score);
+
+    // 6. Full House: trips first, then pair
+    const fh_KKK_22 = evaluateFiveCardHand([
+      card(0, 13),
+      card(1, 13),
+      card(2, 13),
+      card(0, 2),
+      card(1, 2),
+    ]);
+    const fh_QQQ_AA = evaluateFiveCardHand([
+      card(0, 12),
+      card(1, 12),
+      card(2, 12),
+      card(0, 1),
+      card(1, 1),
+    ]);
+    expect(fh_KKK_22.score).toBeGreaterThan(fh_QQQ_AA.score);
+
+    // 7. Exact tie (board plays all 5 cards)
     const board = [card(0, 10), card(1, 11), card(2, 12), card(3, 13), card(0, 1)];
     const p1 = evaluateBestPokerHand([card(0, 2), card(1, 3), ...board])!;
     const p2 = evaluateBestPokerHand([card(2, 4), card(3, 5), ...board])!;
@@ -159,7 +270,7 @@ describe("Poker hand evaluator (10 rankings & kickers)", () => {
   });
 });
 
-describe("Poker side pots, odd-chip splits, and betting controls", () => {
+describe("Poker side pots, single-winner tiebreaker, and betting controls", () => {
   it("builds main pot + side pots and refunds strictly uncalled excess bets", () => {
     // Player A all-in 100, Player B all-in 300, Player C bets 500 (200 uncalled)
     const { pots, refunds } = calculateSidePots([
@@ -175,11 +286,23 @@ describe("Poker side pots, odd-chip splits, and betting controls", () => {
     ]);
   });
 
-  it("distributes odd chips deterministically clockwise from the first winner left of dealer", () => {
-    const seats = { A: 0, B: 1, C: 2 };
-    // Dealer at seat 0 -> seat 1 (B) is first left of dealer, so B gets the extra 1 chip
-    const payouts = splitPotWithOddChips(101, ["A", "B"], seats, 0, 6);
-    expect(payouts).toEqual({ B: 51, A: 50 });
+  it("awards 100% of pot to strictly ONE winner (breaks exact ties clockwise from Dealer, never splits)", () => {
+    const board = [card(0, 10), card(1, 11), card(2, 12), card(3, 13), card(0, 1)];
+    // Exact tie on board Straight -> Dealer at seat 0 -> seat 1 (B) is closest clockwise from Dealer and takes 100% of 201!
+    const res = resolvePotWinner(
+      201,
+      [
+        { user_id: "A", seat: 0, hand: [card(0, 2), card(1, 3)] },
+        { user_id: "B", seat: 1, hand: [card(2, 4), card(3, 5)] },
+        { user_id: "C", seat: 2, hand: [card(1, 4), card(0, 5)] },
+      ],
+      board,
+      0,
+      6,
+    );
+    expect(res).not.toBeNull();
+    expect(res?.winnerId).toBe("B");
+    expect(res?.amount).toBe(201);
   });
 
   it("validates poker lobby config and available turn actions", () => {
