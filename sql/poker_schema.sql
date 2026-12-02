@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS public.poker_lobbies (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   name text NOT NULL CHECK (char_length(name) BETWEEN 3 AND 50),
   host_id uuid,
-  capacity integer NOT NULL DEFAULT 6 CHECK (capacity BETWEEN 2 AND 6),
+  capacity integer NOT NULL DEFAULT 6 CHECK (capacity BETWEEN 2 AND 9),
   starting_chips integer NOT NULL DEFAULT 1000 CHECK (starting_chips BETWEEN 100 AND 1000000),
   small_blind integer NOT NULL DEFAULT 10 CHECK (small_blind >= 1),
   big_blind integer NOT NULL DEFAULT 20 CHECK (big_blind >= 2),
@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS public.poker_members (
   user_id uuid NOT NULL,
   player_name text NOT NULL,
   player_secret uuid NOT NULL,
-  seat integer NOT NULL CHECK (seat BETWEEN 0 AND 5),
+  seat integer NOT NULL CHECK (seat BETWEEN 0 AND 8),
   chips integer NOT NULL DEFAULT 1000,
   hand integer[] NOT NULL DEFAULT '{}',
   round_bet integer NOT NULL DEFAULT 0,
@@ -105,6 +105,16 @@ ALTER TABLE public.poker_states
 
 DO $$
 BEGIN
+  ALTER TABLE public.poker_lobbies DROP CONSTRAINT IF EXISTS poker_lobbies_capacity_check;
+  ALTER TABLE public.poker_lobbies
+    ADD CONSTRAINT poker_lobbies_capacity_check
+    CHECK (capacity BETWEEN 2 AND 9);
+
+  ALTER TABLE public.poker_members DROP CONSTRAINT IF EXISTS poker_members_seat_check;
+  ALTER TABLE public.poker_members
+    ADD CONSTRAINT poker_members_seat_check
+    CHECK (seat BETWEEN 0 AND 8);
+
   ALTER TABLE public.poker_states DROP CONSTRAINT IF EXISTS poker_states_phase_check;
   ALTER TABLE public.poker_states
     ADD CONSTRAINT poker_states_phase_check
@@ -1472,8 +1482,8 @@ BEGIN
     IF length(v_room_name) < 3 OR length(v_room_name) > 50 THEN
       RAISE EXCEPTION 'O nome da mesa deve ter entre 3 e 50 caracteres.';
     END IF;
-    IF v_capacity < 2 OR v_capacity > 6 THEN
-      RAISE EXCEPTION 'A mesa de Poker deve ter entre 2 e 6 jogadores.';
+    IF v_capacity < 2 OR v_capacity > 9 THEN
+      RAISE EXCEPTION 'A mesa de Poker deve ter entre 2 e 9 jogadores.';
     END IF;
     IF v_starting_chips < 100 OR v_starting_chips > 1000000 THEN
       RAISE EXCEPTION 'As fichas iniciais devem estar entre 100 e 1.000.000.';

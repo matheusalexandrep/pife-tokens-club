@@ -143,7 +143,7 @@ function Rules() {
           <section>
             <h2 className="text-foreground text-lg mb-3">01 · Baralho, Dealer e Blinds</h2>
             <p>
-              Baralho tradicional de <strong>52 cartas sem curingas</strong>, para 2 a 6 jogadores.
+              Baralho tradicional de <strong>52 cartas sem curingas</strong>, para 2 a 9 jogadores.
               Cada participante começa com a mesma quantidade de fichas virtuais. A cada mão, o
               botão de <strong>Dealer (D)</strong> gira no sentido horário; o jogador à esquerda
               paga o <strong>Small Blind (SB)</strong> e o seguinte paga o{" "}

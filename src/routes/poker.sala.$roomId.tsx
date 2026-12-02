@@ -399,7 +399,10 @@ function PokerRoomPage() {
   }
 
   const orderedSeats = useMemo(
-    () => (room ? buildOrderedPokerSeats(room.players, room.lobby.capacity, player?.id) : []),
+    () =>
+      room
+        ? buildOrderedPokerSeats(room.players, room.lobby.capacity, player?.id, room.lobby.status)
+        : [],
     [player?.id, room],
   );
 
@@ -745,128 +748,122 @@ function PokerRoomPage() {
             </section>
           ) : (
             <>
-              {/* Oval Poker Table (switches to clean zero-overlap grid on mobile) */}
-              <div className="table-stage poker-table-stage">
-                <div className="table-area poker-table-area">
-                  <div className="poker-seats-layer" data-opp-count={mobileOpponentCount}>
-                    {orderedSeats.map(({ seat, player: p, position }) => {
-                      const isSelf = Boolean(p && p.user_id === player?.id);
-                      const isTurn = Boolean(
-                        p && room.turn_id === p.user_id && room.phase !== "showdown",
-                      );
-                      const isDealer = Boolean(
-                        p && room.dealer_seat === p.seat && room.hand_number > 0,
-                      );
-                      const isSB = Boolean(
-                        p && room.sb_user_id === p.user_id && room.hand_number > 0,
-                      );
-                      const isBB = Boolean(
-                        p && room.bb_user_id === p.user_id && room.hand_number > 0,
-                      );
-                      const isWinner = Boolean(p && winnerIds.has(p.user_id));
-                      const statusInfo = p
-                        ? seatStatusMeta(p, isTurn, isWinner, room.lobby.status)
+              {/* Oval Poker Table (perimeter seats outside reserved center board; clean grid above felt on mobile) */}
+              <div className="table-stage poker-table-stage" data-seat-count={orderedSeats.length}>
+                <div className="poker-seats-layer" data-opp-count={mobileOpponentCount}>
+                  {orderedSeats.map(({ seat, player: p, position }) => {
+                    const isSelf = Boolean(p && p.user_id === player?.id);
+                    const isTurn = Boolean(
+                      p && room.turn_id === p.user_id && room.phase !== "showdown",
+                    );
+                    const isDealer = Boolean(
+                      p && room.dealer_seat === p.seat && room.hand_number > 0,
+                    );
+                    const isSB = Boolean(
+                      p && room.sb_user_id === p.user_id && room.hand_number > 0,
+                    );
+                    const isBB = Boolean(
+                      p && room.bb_user_id === p.user_id && room.hand_number > 0,
+                    );
+                    const isWinner = Boolean(p && winnerIds.has(p.user_id));
+                    const statusInfo = p
+                      ? seatStatusMeta(p, isTurn, isWinner, room.lobby.status)
+                      : null;
+                    const showdownHand =
+                      p && room.phase === "showdown"
+                        ? room.showdown_result?.hands.find((h) => h.user_id === p.user_id)
                         : null;
-                      const showdownHand =
-                        p && room.phase === "showdown"
-                          ? room.showdown_result?.hands.find((h) => h.user_id === p.user_id)
-                          : null;
 
-                      return (
-                        <div
-                          key={p ? p.user_id : `empty-${seat}`}
-                          className={`table-seat poker-seat ${isTurn ? "current" : ""} ${isSelf ? "self" : ""} ${!p ? "empty" : ""} ${p?.folded || p?.spectating ? "opacity-60" : ""} ${isWinner ? "is-winner" : ""}`}
-                          style={{ left: `${position.left}%`, top: `${position.top}%` }}
-                        >
-                          {/* Dealer / SB / BB chips */}
-                          {(isDealer || isSB || isBB) && (
-                            <div className="poker-role-chips">
-                              {isDealer && (
-                                <span className="poker-role-chip is-dealer" title="Dealer (Botão)">
-                                  D
-                                </span>
-                              )}
-                              {isSB && (
-                                <span className="poker-role-chip is-sb" title="Small Blind">
-                                  SB
-                                </span>
-                              )}
-                              {isBB && (
-                                <span className="poker-role-chip is-bb" title="Big Blind">
-                                  BB
-                                </span>
-                              )}
-                            </div>
-                          )}
+                    return (
+                      <div
+                        key={p ? p.user_id : `empty-${seat}`}
+                        data-zone={position.zone}
+                        className={`table-seat poker-seat ${isTurn ? "current" : ""} ${isSelf ? "self" : ""} ${!p ? "empty" : ""} ${p?.folded || p?.spectating ? "opacity-60" : ""} ${isWinner ? "is-winner" : ""}`}
+                        style={{ left: `${position.left}%`, top: `${position.top}%` }}
+                      >
+                        {/* Dealer / SB / BB chips */}
+                        {(isDealer || isSB || isBB) && (
+                          <div className="poker-role-chips">
+                            {isDealer && (
+                              <span className="poker-role-chip is-dealer" title="Dealer (Botão)">
+                                D
+                              </span>
+                            )}
+                            {isSB && (
+                              <span className="poker-role-chip is-sb" title="Small Blind">
+                                SB
+                              </span>
+                            )}
+                            {isBB && (
+                              <span className="poker-role-chip is-bb" title="Big Blind">
+                                BB
+                              </span>
+                            )}
+                          </div>
+                        )}
 
-                          <span className="avatar">
-                            {p ? playerInitials(p.player_name) : <Users size={13} />}
+                        <span className="avatar">
+                          {p ? playerInitials(p.player_name) : <Users size={13} />}
+                        </span>
+                        <p title={p?.player_name ?? "Lugar livre"}>
+                          {p ? (isSelf ? `${p.player_name} (Você)` : p.player_name) : "Lugar livre"}
+                        </p>
+                        <small className="poker-seat-chips">
+                          {p ? `${tokenFormat(p.chips)} fichas` : "Livre"}
+                        </small>
+
+                        {p && statusInfo && (
+                          <span className={`poker-status-pill tone-${statusInfo.tone}`}>
+                            {statusInfo.label}
                           </span>
-                          <p title={p?.player_name ?? "Lugar livre"}>
-                            {p
-                              ? isSelf
-                                ? `${p.player_name} (Você)`
-                                : p.player_name
-                              : "Lugar livre"}
-                          </p>
-                          <small className="poker-seat-chips">
-                            {p ? `${tokenFormat(p.chips)} fichas` : "Livre"}
-                          </small>
+                        )}
 
-                          {p && statusInfo && (
-                            <span className={`poker-status-pill tone-${statusInfo.tone}`}>
-                              {statusInfo.label}
-                            </span>
-                          )}
+                        {p && p.last_action && room.lobby.status === "playing" && (
+                          <span className="poker-last-action">
+                            {formatPokerActionLabel(p.last_action, p.last_action_amount)}
+                          </span>
+                        )}
 
-                          {p && p.last_action && room.lobby.status === "playing" && (
-                            <span className="poker-last-action">
-                              {formatPokerActionLabel(p.last_action, p.last_action_amount)}
-                            </span>
-                          )}
+                        {/* Opponent hole cards (back during play, face-up at Showdown!) */}
+                        {p && !isSelf && p.card_count > 0 && room.lobby.status === "playing" && (
+                          <div className="poker-opponent-cards">
+                            {p.hand.length === 2 ? (
+                              p.hand.map((cardId) => (
+                                <div
+                                  key={cardId}
+                                  className={`poker-mini-revealed ${winningCardSet.has(cardId) ? "is-winning-card" : ""}`}
+                                >
+                                  <PlayingCard id={cardId} interactive3d={false} />
+                                </div>
+                              ))
+                            ) : (
+                              <>
+                                <span className="opponent-mini-card poker-mini-back">
+                                  <span className="opponent-mini-card-inner">♠</span>
+                                </span>
+                                <span className="opponent-mini-card poker-mini-back">
+                                  <span className="opponent-mini-card-inner">♠</span>
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        )}
 
-                          {/* Opponent hole cards (back during play, face-up at Showdown!) */}
-                          {p && !isSelf && p.card_count > 0 && room.lobby.status === "playing" && (
-                            <div className="poker-opponent-cards">
-                              {p.hand.length === 2 ? (
-                                p.hand.map((cardId) => (
-                                  <div
-                                    key={cardId}
-                                    className={`poker-mini-revealed ${winningCardSet.has(cardId) ? "is-winning-card" : ""}`}
-                                  >
-                                    <PlayingCard id={cardId} interactive3d={false} />
-                                  </div>
-                                ))
-                              ) : (
-                                <>
-                                  <span className="opponent-mini-card poker-mini-back">
-                                    <span className="opponent-mini-card-inner">♠</span>
-                                  </span>
-                                  <span className="opponent-mini-card poker-mini-back">
-                                    <span className="opponent-mini-card-inner">♠</span>
-                                  </span>
-                                </>
-                              )}
-                            </div>
-                          )}
+                        {showdownHand && (
+                          <span className="poker-showdown-hand-tag">{showdownHand.hand_name}</span>
+                        )}
 
-                          {showdownHand && (
-                            <span className="poker-showdown-hand-tag">
-                              {showdownHand.hand_name}
-                            </span>
-                          )}
-
-                          {p && p.round_bet > 0 && (
-                            <span className="poker-bet-chip">
-                              <Coins size={10} />
-                              {tokenFormat(p.round_bet)}
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-
+                        {p && p.round_bet > 0 && (
+                          <span className="poker-bet-chip">
+                            <Coins size={10} />
+                            {tokenFormat(p.round_bet)}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="table-area poker-table-area">
                   {/* Center of Poker Table */}
                   <div className="table-center poker-center">
                     {room.lobby.status === "waiting" ? (

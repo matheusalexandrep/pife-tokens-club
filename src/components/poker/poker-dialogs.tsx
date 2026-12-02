@@ -132,7 +132,7 @@ export function PokerLobbyDialog({
               </label>
               <div className="form-grid">
                 <label className="field">
-                  Jogadores (2 a 6)
+                  Jogadores (2 a 9)
                   <select aria-label="Jogadores" name="capacity" defaultValue="6">
                     {POKER_CAPACITIES.map((count) => (
                       <option key={count} value={String(count)}>

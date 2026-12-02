@@ -6,7 +6,15 @@ import {
   evaluateFiveCardHand,
   splitPotWithOddChips,
 } from "@/lib/poker/engine";
-import { pokerDealerDrawRank, validatePokerLobbyConfig } from "@/lib/poker/types";
+import {
+  buildOrderedPokerSeats,
+  getPokerSeatPositions,
+  POKER_CAPACITIES,
+  POKER_MAX_CAPACITY,
+  pokerDealerDrawRank,
+  validatePokerLobbyConfig,
+  type PokerPlayer,
+} from "@/lib/poker/types";
 
 // Helper to create card id 0..51: suit 0=♣, 1=♦, 2=♥, 3=♠; rank 1=A, 2..10, 11=J, 12=Q, 13=K
 const card = (suit: 0 | 1 | 2 | 3, value: number) => suit * 13 + (value - 1);
@@ -217,5 +225,57 @@ describe("Poker side pots, odd-chip splits, and betting controls", () => {
     // Ace beats King, King beats Queen, 3 beats 2, suits produce equal ranks
     expect(pokerDealerDrawRank(card(0, 1))).toBeGreaterThan(pokerDealerDrawRank(card(3, 13)));
     expect(pokerDealerDrawRank(card(2, 13))).toBe(pokerDealerDrawRank(card(3, 13)));
+  });
+
+  it("supports 2 to 9 players around the perimeter with main player at bottom and center reserved", () => {
+    expect(POKER_MAX_CAPACITY).toBe(9);
+    expect([...POKER_CAPACITIES]).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
+
+    for (let count = 2; count <= 9; count++) {
+      const players: PokerPlayer[] = Array.from({ length: count }, (_, seat) => ({
+        user_id: `u-${seat}`,
+        player_name: `Jog ${seat + 1}`,
+        seat,
+        chips: 1000,
+        hand: [],
+        card_count: 2,
+        round_bet: 0,
+        hand_bet: 0,
+        folded: false,
+        all_in: false,
+        acted: false,
+        spectating: false,
+        waiting_next_hand: false,
+        last_action: null,
+        last_action_amount: null,
+        left_at: null,
+        abandoned: false,
+      }));
+
+      // Place caller at middle seat to verify clockwise rotation keeps caller at bottom center
+      const ownSeat = Math.floor(count / 2);
+      const ordered = buildOrderedPokerSeats(players, count, `u-${ownSeat}`, "playing");
+      expect(ordered).toHaveLength(count);
+      expect(ordered[0]?.player?.user_id).toBe(`u-${ownSeat}`);
+      expect(ordered[0]?.position).toMatchObject({ left: 50, top: 91, zone: "bottom" });
+
+      // Verify clockwise seat order preserved
+      for (let i = 0; i < count; i++) {
+        expect(ordered[i]?.seat).toBe((ownSeat + i) % count);
+      }
+
+      // Verify NO seat enters the reserved center board/pot region and NO two seats collide
+      const positions = getPokerSeatPositions(count);
+      for (let i = 0; i < positions.length; i++) {
+        const a = positions[i]!;
+        const inCenter = a.left > 22 && a.left < 78 && a.top > 25 && a.top < 75;
+        expect(inCenter).toBe(false);
+        for (let j = i + 1; j < positions.length; j++) {
+          const b = positions[j]!;
+          const dist = Math.hypot(a.left - b.left, a.top - b.top);
+          expect(dist).toBeGreaterThanOrEqual(20);
+        }
+      }
+    }
   });
 });

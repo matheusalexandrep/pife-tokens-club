@@ -495,4 +495,61 @@ describe.skipIf(!hasDb)("Poker PostgreSQL backend (Neon)", () => {
     const checkRoom4 = await roomState(p1, room4);
     expect(checkRoom4.hand_number).toBe(2);
   });
+
+  it("supports full 9-player Poker tables, rejects a 10th player, and applies Dealer/Blinds/rotation across seats 0..8", async () => {
+    const ninePlayers = Array.from({ length: 9 }, (_, i) => makePlayer(`P${i + 1}`));
+    const tenthPlayer = makePlayer("Extra10");
+
+    // Creating a lobby with capacity > 9 must be rejected
+    await expect(
+      act(ninePlayers[0]!, "create", null, {
+        name: "Sala Inválida 10",
+        capacity: 10,
+        starting_chips: 1000,
+        small_blind: 10,
+        big_blind: 20,
+        private: false,
+        player_name: ninePlayers[0]!.name,
+      }),
+    ).rejects.toThrow("2 e 9 jogadores");
+
+    // Create 9-player lobby and seat all 9 players
+    const room9 = await createStartedTable(ninePlayers, { skipCompleteDraw: true });
+
+    // Attempting to join as a 10th player must be rejected
+    await expect(
+      act(tenthPlayer, "join", room9, { player_name: tenthPlayer.name }),
+    ).rejects.toThrow("cheia");
+
+    // Initial Dealer Draw includes all 9 confirmed players
+    const draw9 = await roomState(ninePlayers[0]!, room9);
+    expect(draw9.phase).toBe("dealer_draw");
+    expect(draw9.dealer_draw_participants).toHaveLength(9);
+
+    // Complete Dealer Draw with seat 7 (ninePlayers[7]) winning -> Dealer = seat 7, SB = seat 8, BB = seat 0, UTG = seat 1!
+    const hand1 = await completeDealerDraw(room9, ninePlayers[0]!, {
+      winner: ninePlayers[7]!,
+      others: ninePlayers.filter((_, i) => i !== 7),
+    });
+    expect(hand1.phase).toBe("preflop");
+    expect(hand1.hand_number).toBe(1);
+    expect(hand1.players).toHaveLength(9);
+    expect(hand1.dealer_seat).toBe(7);
+    expect(hand1.sb_user_id).toBe(ninePlayers[8]!.id);
+    expect(hand1.bb_user_id).toBe(ninePlayers[0]!.id);
+    expect(hand1.turn_id).toBe(ninePlayers[1]!.id);
+
+    // Verify 52-card integrity across all 9 players (18 dealt + 34 remaining = 52 unique)
+    const deckRow = (await sql.query(
+      "SELECT deck FROM public.poker_states WHERE lobby_id = $1::uuid",
+      [room9],
+    )) as Array<{ deck: number[] }>;
+    const handsRows = (await sql.query(
+      "SELECT hand FROM public.poker_members WHERE lobby_id = $1::uuid",
+      [room9],
+    )) as Array<{ hand: number[] }>;
+    const all52 = [...deckRow[0]!.deck, ...handsRows.flatMap((r) => r.hand)];
+    expect(all52).toHaveLength(52);
+    expect(new Set(all52).size).toBe(52);
+  });
 });

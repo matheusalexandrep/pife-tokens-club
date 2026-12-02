@@ -108,8 +108,8 @@ export type PokerRoom = {
 };
 
 export const POKER_MIN_CAPACITY = 2;
-export const POKER_MAX_CAPACITY = 6;
-export const POKER_CAPACITIES = [2, 3, 4, 5, 6] as const;
+export const POKER_MAX_CAPACITY = 9;
+export const POKER_CAPACITIES = [2, 3, 4, 5, 6, 7, 8, 9] as const;
 export const POKER_TURN_TIMEOUT_SECONDS = 20;
 export const POKER_NEXT_HAND_DELAY_SECONDS = 7;
 
@@ -196,68 +196,122 @@ export function formatPokerActionLabel(
   }
 }
 
+export type PokerSeatZone = "bottom" | "top" | "left" | "right";
+
+export type PokerSeatPosition = {
+  left: number;
+  top: number;
+  zone: PokerSeatZone;
+};
+
 export type OrderedPokerSeat = {
   seat: number;
   player: PokerPlayer | null;
-  position: { left: number; top: number };
+  position: PokerSeatPosition;
 };
 
-const POKER_SEAT_LAYOUTS: Record<number, Array<{ left: number; top: number }>> = {
-  1: [{ left: 50, top: 97 }],
+// Perimeter ring coordinates (% of outer .poker-table-stage) strictly outside the reserved center board/pot zone.
+// Index 0 is always the main player at bottom center; subsequent seats progress clockwise around the oval.
+const POKER_SEAT_LAYOUTS: Record<number, PokerSeatPosition[]> = {
+  1: [{ left: 50, top: 91, zone: "bottom" }],
   2: [
-    { left: 50, top: 97 },
-    { left: 50, top: 3 },
+    { left: 50, top: 91, zone: "bottom" },
+    { left: 50, top: 9, zone: "top" },
   ],
   3: [
-    { left: 50, top: 97 },
-    { left: 14, top: 14 },
-    { left: 86, top: 14 },
+    { left: 50, top: 91, zone: "bottom" },
+    { left: 14, top: 22, zone: "left" },
+    { left: 86, top: 22, zone: "right" },
   ],
   4: [
-    { left: 50, top: 97 },
-    { left: 2, top: 50 },
-    { left: 50, top: 3 },
-    { left: 98, top: 50 },
+    { left: 50, top: 91, zone: "bottom" },
+    { left: 7, top: 50, zone: "left" },
+    { left: 50, top: 9, zone: "top" },
+    { left: 93, top: 50, zone: "right" },
   ],
   5: [
-    { left: 50, top: 97 },
-    { left: 3, top: 62 },
-    { left: 18, top: 6 },
-    { left: 82, top: 6 },
-    { left: 97, top: 62 },
+    { left: 50, top: 91, zone: "bottom" },
+    { left: 7, top: 60, zone: "left" },
+    { left: 22, top: 10, zone: "top" },
+    { left: 78, top: 10, zone: "top" },
+    { left: 93, top: 60, zone: "right" },
   ],
   6: [
-    { left: 50, top: 97 },
-    { left: 3, top: 66 },
-    { left: 14, top: 10 },
-    { left: 50, top: 2 },
-    { left: 86, top: 10 },
-    { left: 97, top: 66 },
+    { left: 50, top: 91, zone: "bottom" },
+    { left: 7, top: 66, zone: "left" },
+    { left: 15, top: 16, zone: "left" },
+    { left: 50, top: 8, zone: "top" },
+    { left: 85, top: 16, zone: "right" },
+    { left: 93, top: 66, zone: "right" },
+  ],
+  7: [
+    { left: 50, top: 91, zone: "bottom" },
+    { left: 15, top: 81, zone: "bottom" },
+    { left: 6.5, top: 44, zone: "left" },
+    { left: 26, top: 9, zone: "top" },
+    { left: 74, top: 9, zone: "top" },
+    { left: 93.5, top: 44, zone: "right" },
+    { left: 85, top: 81, zone: "bottom" },
+  ],
+  8: [
+    { left: 50, top: 91, zone: "bottom" },
+    { left: 16, top: 83, zone: "bottom" },
+    { left: 6.5, top: 48, zone: "left" },
+    { left: 19, top: 12, zone: "top" },
+    { left: 50, top: 8, zone: "top" },
+    { left: 81, top: 12, zone: "top" },
+    { left: 93.5, top: 48, zone: "right" },
+    { left: 84, top: 83, zone: "bottom" },
+  ],
+  9: [
+    { left: 50, top: 91, zone: "bottom" },
+    { left: 18, top: 86, zone: "bottom" },
+    { left: 6.5, top: 58, zone: "left" },
+    { left: 10, top: 24, zone: "left" },
+    { left: 34, top: 8, zone: "top" },
+    { left: 66, top: 8, zone: "top" },
+    { left: 90, top: 24, zone: "right" },
+    { left: 93.5, top: 58, zone: "right" },
+    { left: 82, top: 86, zone: "bottom" },
   ],
 };
+
+export function getPokerSeatPositions(count: number): PokerSeatPosition[] {
+  const clamped = Math.max(1, Math.min(POKER_MAX_CAPACITY, count));
+  return (
+    POKER_SEAT_LAYOUTS[clamped] ?? POKER_SEAT_LAYOUTS[2] ?? [{ left: 50, top: 91, zone: "bottom" }]
+  );
+}
 
 export function buildOrderedPokerSeats(
   players: PokerPlayer[],
   capacity: number,
   ownUserId?: string | null,
+  status?: string,
 ): OrderedPokerSeat[] {
-  const active = players.filter((p) => !p.abandoned);
+  const active = players.filter((p) => !p.abandoned).sort((a, b) => a.seat - b.seat);
   const bySeat = new Map(active.map((p) => [p.seat, p]));
   const own = active.find((p) => p.user_id === ownUserId);
 
-  const count = Math.max(2, Math.min(6, capacity));
-  const rawSeats = Array.from({ length: count }, (_, seat) => ({
-    seat,
-    player: bySeat.get(seat) ?? null,
-  }));
+  const count = Math.max(POKER_MIN_CAPACITY, Math.min(POKER_MAX_CAPACITY, capacity));
+  let rawSeats: Array<{ seat: number; player: PokerPlayer | null }>;
+
+  if (status === "playing" && active.length >= 2) {
+    rawSeats = active.map((p) => ({ seat: p.seat, player: p }));
+  } else {
+    rawSeats = Array.from({ length: count }, (_, seat) => ({
+      seat,
+      player: bySeat.get(seat) ?? null,
+    }));
+  }
 
   const ownIdx = own ? rawSeats.findIndex((s) => s.seat === own.seat) : -1;
   const rotated = ownIdx > 0 ? [...rawSeats.slice(ownIdx), ...rawSeats.slice(0, ownIdx)] : rawSeats;
 
-  const positions = POKER_SEAT_LAYOUTS[rotated.length] ?? POKER_SEAT_LAYOUTS[2]!;
+  const positions = getPokerSeatPositions(rotated.length);
   return rotated.map((entry, idx) => ({
     seat: entry.seat,
     player: entry.player,
-    position: positions[idx] ?? { left: 50, top: 50 },
+    position: positions[idx] ?? { left: 50, top: 91, zone: "bottom" },
   }));
 }
