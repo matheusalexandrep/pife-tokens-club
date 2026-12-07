@@ -9,6 +9,7 @@
 // You can pass additional config via defineConfig({ vite: { ... }, etc... }) if needed.
 import { loadEnv } from "vite";
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
+import { attachLocalWebSocketServer } from "./src/lib/ws/dev-hub.server";
 
 export default defineConfig({
   vite: {
@@ -23,6 +24,14 @@ export default defineConfig({
           if (env["NEON_DATABASE_URL"] && !process.env["NEON_DATABASE_URL"]) {
             process.env["NEON_DATABASE_URL"] = env["NEON_DATABASE_URL"];
           }
+        },
+      },
+      {
+        name: "pife-poker-dev-websocket",
+        apply: "serve",
+        configureServer(server) {
+          if (!server.httpServer) return;
+          void attachLocalWebSocketServer(server.httpServer);
         },
       },
     ],

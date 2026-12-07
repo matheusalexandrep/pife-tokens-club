@@ -103,6 +103,7 @@ export const reportHandMotion = createServerFn({ method: "POST" })
   .inputValidator(motionSchema)
   .handler(async ({ data }) => {
     const { getNeonSql } = await import("@/lib/db/neon.server");
+    const { notifyWsHandMotion } = await import("@/lib/ws/notify.server");
     try {
       const sql = getNeonSql();
       await sql.query(
@@ -116,6 +117,19 @@ export const reportHandMotion = createServerFn({ method: "POST" })
           data.to_idx ?? null,
           data.seq ?? null,
         ],
+      );
+      await notifyWsHandMotion(
+        data.room,
+        data.player_id,
+        data.kind === "idle"
+          ? null
+          : {
+              kind: data.kind,
+              from_idx: data.from_idx ?? 0,
+              to_idx: data.to_idx ?? 0,
+              seq: data.seq ?? Date.now(),
+              updated_at: new Date().toISOString(),
+            },
       );
       return true;
     } catch {
@@ -151,6 +165,7 @@ export const gameAction = createServerFn({ method: "POST" })
   .inputValidator(actionSchema)
   .handler(async ({ data }) => {
     const { getNeonSql } = await import("@/lib/db/neon.server");
+    const { notifyWsLobbiesChanged, notifyWsRoomChanged } = await import("@/lib/ws/notify.server");
     try {
       const sql = getNeonSql();
       const rows = (await sql.query(
@@ -163,7 +178,13 @@ export const gameAction = createServerFn({ method: "POST" })
           JSON.stringify(data.payload ?? {}),
         ],
       )) as Array<{ id: string | null }>;
-      return rows[0]?.id ?? null;
+      const id = rows[0]?.id ?? null;
+      const targetRoom = data.room ?? id;
+      if (targetRoom) {
+        void notifyWsRoomChanged("pife", targetRoom);
+      }
+      void notifyWsLobbiesChanged("pife");
+      return id;
     } catch (error) {
       throw formatDbError(error);
     }

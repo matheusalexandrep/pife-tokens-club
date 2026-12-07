@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from "react";
-import { useServerFn } from "@tanstack/react-start";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -11,7 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { pokerAction } from "@/lib/poker/poker.functions";
+import { usePokerWsAction } from "./realtime";
 import { POKER_CAPACITIES, validatePokerLobbyConfig } from "@/lib/poker/types";
 import { tokenFormat } from "@/lib/pife/types";
 import { usePlayer } from "@/components/pife/player-context";
@@ -31,7 +30,7 @@ export function PokerLobbyDialog({
   const [smallBlind, setSmallBlind] = useState(10);
   const [bigBlind, setBigBlind] = useState(20);
   const [busy, setBusy] = useState(false);
-  const act = useServerFn(pokerAction);
+  const sendAction = usePokerWsAction();
   const navigate = useNavigate();
   const query = useQueryClient();
 
@@ -51,33 +50,32 @@ export function PokerLobbyDialog({
     const f = new FormData(e.currentTarget);
     setBusy(true);
     try {
-      const id = await act({
-        data:
-          mode === "invite"
-            ? {
-                action: "invite",
-                player_id: player.id,
-                player_secret: player.secret,
-                payload: {
-                  code: String(f.get("code")),
-                  player_name: player.name,
-                },
-              }
-            : {
-                action: "create",
-                player_id: player.id,
-                player_secret: player.secret,
-                payload: {
-                  name: String(f.get("name")),
-                  capacity: Number(f.get("capacity")),
-                  starting_chips: startingChips,
-                  small_blind: smallBlind,
-                  big_blind: bigBlind,
-                  private: isPrivate,
-                  player_name: player.name,
-                },
+      const id = await sendAction(
+        mode === "invite"
+          ? {
+              action: "invite",
+              player_id: player.id,
+              player_secret: player.secret,
+              payload: {
+                code: String(f.get("code")),
+                player_name: player.name,
               },
-      });
+            }
+          : {
+              action: "create",
+              player_id: player.id,
+              player_secret: player.secret,
+              payload: {
+                name: String(f.get("name")),
+                capacity: Number(f.get("capacity")),
+                starting_chips: startingChips,
+                small_blind: smallBlind,
+                big_blind: bigBlind,
+                private: isPrivate,
+                player_name: player.name,
+              },
+            },
+      );
       await query.invalidateQueries({ queryKey: ["poker-lobbies"] });
       onClose();
       if (id) await navigate({ to: "/poker/sala/$roomId", params: { roomId: id } });

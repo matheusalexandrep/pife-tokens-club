@@ -52,7 +52,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
-import { gameAction, reportHandMotion, roomState } from "@/lib/pife/game.functions";
+import { roomState } from "@/lib/pife/game.functions";
 import {
   buildOrderedTableSeats,
   canWinHand,
@@ -151,15 +151,16 @@ function GameRoom() {
   const { roomId } = Route.useParams();
   const { player, ready, hasName, setName } = usePlayer();
   const get = useServerFn(roomState);
-  const act = useServerFn(gameAction);
-  const sendMotion = useServerFn(reportHandMotion);
   const query = useQueryClient();
   const navigate = useNavigate();
   const [liveMotions, setLiveMotions] = useState<Record<string, HandMotion>>({});
   const [opponentMovingOrigin, setOpponentMovingOrigin] = useState<Record<string, number>>({});
   const [opponentMovedSlot, setOpponentMovedSlot] = useState<Record<string, number>>({});
   const [opponentSorting, setOpponentSorting] = useState<Record<string, boolean>>({});
-  const connected = useLobbyUpdates(roomId, setLiveMotions);
+  const { connected, sendAction, sendMotion, requestSync } = useLobbyUpdates(
+    roomId,
+    setLiveMotions,
+  );
 
   const {
     data: room,
@@ -365,19 +366,14 @@ function GameRoom() {
         clearTimeout(idleMotionTimerRef.current);
         idleMotionTimerRef.current = null;
       }
-      void sendMotion({
-        data: {
-          room: roomId,
-          player_id: player.id,
-          player_secret: player.secret,
-          kind,
-          ...(fromIdx !== undefined ? { from_idx: Math.max(0, Math.min(9, fromIdx)) } : {}),
-          ...(toIdx !== undefined ? { to_idx: Math.max(0, Math.min(9, toIdx)) } : {}),
-          seq: now,
-        },
+      sendMotion({
+        kind,
+        ...(fromIdx !== undefined ? { from_idx: Math.max(0, Math.min(9, fromIdx)) } : {}),
+        ...(toIdx !== undefined ? { to_idx: Math.max(0, Math.min(9, toIdx)) } : {}),
+        seq: now,
       });
     },
-    [ownEliminated, ownSittingOut, player, room?.lobby.status, roomId, sendMotion],
+    [ownEliminated, ownSittingOut, player, room?.lobby.status, sendMotion],
   );
 
   useEffect(() => {
@@ -415,6 +411,15 @@ function GameRoom() {
     const timer = setInterval(tick, 500);
     return () => clearInterval(timer);
   }, [room?.updated_at]);
+
+  // Safety-net sync nudge when a turn timer hits 0s
+  useEffect(() => {
+    if (!room || room.lobby.status !== "playing" || seconds > 0) return;
+    const timer = setTimeout(() => {
+      requestSync();
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [requestSync, room, seconds]);
 
   const launchFlight = useCallback(
     (
@@ -701,14 +706,12 @@ function GameRoom() {
         if (name === "join" && activeName) {
           payload["player_name"] = activeName;
         }
-        await act({
-          data: {
-            action: name,
-            room: roomId,
-            player_id: player.id,
-            player_secret: player.secret,
-            ...(Object.keys(payload).length > 0 ? { payload } : {}),
-          },
+        await sendAction({
+          action: name,
+          room: roomId,
+          player_id: player.id,
+          player_secret: player.secret,
+          ...(Object.keys(payload).length > 0 ? { payload } : {}),
         });
         if (name === "leave") {
           if (
@@ -748,7 +751,7 @@ function GameRoom() {
         setBusy(false);
       }
     },
-    [act, navigate, ownEliminated, ownWaiting, player, query, room, roomId, selected],
+    [navigate, ownEliminated, ownWaiting, player, query, room, roomId, selected, sendAction],
   );
 
   async function handleJoinWithName(e: FormEvent<HTMLFormElement>) {

@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from "react";
-import { useServerFn } from "@tanstack/react-start";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -11,7 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { gameAction } from "@/lib/pife/game.functions";
+import { usePifeWsAction } from "./realtime";
 import { LOBBY_CAPACITIES, tokenFormat, validateMatchTokenConfig } from "@/lib/pife/types";
 import { usePlayer } from "./player-context";
 import { Coins, Lock, Globe, ArrowRight } from "lucide-react";
@@ -29,7 +28,7 @@ export function LobbyDialog({
   const [matchTokens, setMatchTokens] = useState(10);
   const [lossPenalty, setLossPenalty] = useState(1);
   const [busy, setBusy] = useState(false);
-  const act = useServerFn(gameAction);
+  const sendAction = usePifeWsAction();
   const navigate = useNavigate();
   const query = useQueryClient();
 
@@ -48,33 +47,32 @@ export function LobbyDialog({
     const f = new FormData(e.currentTarget);
     setBusy(true);
     try {
-      const id = await act({
-        data:
-          mode === "invite"
-            ? {
-                action: "invite",
-                player_id: player.id,
-                player_secret: player.secret,
-                payload: {
-                  code: String(f.get("code")),
-                  player_name: player.name,
-                },
-              }
-            : {
-                action: "create",
-                player_id: player.id,
-                player_secret: player.secret,
-                payload: {
-                  name: String(f.get("name")),
-                  capacity: Number(f.get("capacity")),
-                  match_tokens: matchTokens,
-                  loss_penalty: lossPenalty,
-                  win_cards: 9,
-                  private: isPrivate,
-                  player_name: player.name,
-                },
+      const id = await sendAction(
+        mode === "invite"
+          ? {
+              action: "invite",
+              player_id: player.id,
+              player_secret: player.secret,
+              payload: {
+                code: String(f.get("code")),
+                player_name: player.name,
               },
-      });
+            }
+          : {
+              action: "create",
+              player_id: player.id,
+              player_secret: player.secret,
+              payload: {
+                name: String(f.get("name")),
+                capacity: Number(f.get("capacity")),
+                match_tokens: matchTokens,
+                loss_penalty: lossPenalty,
+                win_cards: 9,
+                private: isPrivate,
+                player_name: player.name,
+              },
+            },
+      );
       await query.invalidateQueries({ queryKey: ["lobbies"] });
       onClose();
       if (id) await navigate({ to: "/sala/$roomId", params: { roomId: id } });

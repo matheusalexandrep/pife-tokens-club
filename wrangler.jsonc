@@ -1,5 +1,19 @@
 {
   "name": "pife-tokens-club",
   "compatibility_date": "2026-11-25",
-  "compatibility_flags": ["nodejs_compat"]
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ROOM_HUB",
+        "class_name": "GameRoomHub"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["GameRoomHub"]
+    }
+  ]
 }

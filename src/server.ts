@@ -2,6 +2,8 @@ import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
+import type { CloudflareWorkerEnv } from "./lib/ws/cloudflare-types";
+import { parseWsRoute } from "./lib/ws/protocol";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -16,6 +18,39 @@ async function getServerEntry(): Promise<ServerEntry> {
     );
   }
   return serverEntryPromise;
+}
+
+function resolveCloudflareEnv(request: Request, env: unknown): CloudflareWorkerEnv | undefined {
+  const fromArg =
+    env && typeof env === "object" && "ROOM_HUB" in env ? (env as CloudflareWorkerEnv) : undefined;
+  if (fromArg?.ROOM_HUB) return fromArg;
+
+  const fromReq = (request as { runtime?: { cloudflare?: { env?: CloudflareWorkerEnv } } }).runtime
+    ?.cloudflare?.env;
+  if (fromReq?.ROOM_HUB) return fromReq;
+
+  const fromGlobal = (globalThis as { __env__?: CloudflareWorkerEnv }).__env__;
+  if (fromGlobal?.ROOM_HUB) return fromGlobal;
+
+  return fromArg ?? fromReq ?? fromGlobal;
+}
+
+async function maybeHandleWebSocket(request: Request, env: unknown): Promise<Response | null> {
+  const url = new URL(request.url);
+  if (!url.pathname.startsWith("/api/ws/")) return null;
+
+  const parsed = parseWsRoute(url.pathname);
+  if (!parsed) {
+    return new Response("Invalid WebSocket route", { status: 404 });
+  }
+
+  const cfEnv = resolveCloudflareEnv(request, env);
+  if (!cfEnv?.ROOM_HUB) {
+    return new Response("WebSocket hub unavailable in this runtime", { status: 501 });
+  }
+
+  const stub = cfEnv.ROOM_HUB.get(cfEnv.ROOM_HUB.idFromName(parsed.channelKey));
+  return stub.fetch(request);
 }
 
 // h3 swallows in-handler throws into a normal 500 Response with body
@@ -50,6 +85,9 @@ function isH3SwallowedErrorBody(body: string): boolean {
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
+      const wsResponse = await maybeHandleWebSocket(request, env);
+      if (wsResponse) return wsResponse;
+
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
       return await normalizeCatastrophicSsrResponse(response);

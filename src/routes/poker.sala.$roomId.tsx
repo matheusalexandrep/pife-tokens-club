@@ -56,7 +56,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { pokerAction, pokerRoomState } from "@/lib/poker/poker.functions";
+import { pokerRoomState } from "@/lib/poker/poker.functions";
 import {
   buildOrderedPokerSeats,
   formatPokerActionLabel,
@@ -111,12 +111,11 @@ function seatStatusMeta(
 function PokerRoomPage() {
   const { roomId } = Route.useParams();
   const { player, ready, hasName, setName } = usePlayer();
-  const connected = usePokerUpdates(roomId);
+  const { connected, sendAction, requestSync } = usePokerUpdates(roomId);
   const query = useQueryClient();
   const navigate = useNavigate();
 
   const loadRoom = useServerFn(pokerRoomState);
-  const act = useServerFn(pokerAction);
 
   const [nameInput, setNameInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -186,6 +185,23 @@ function PokerRoomPage() {
     const timer = setInterval(tick, 500);
     return () => clearInterval(timer);
   }, [room?.hand_ended_at, room?.phase, room?.updated_at]);
+
+  // Safety-net sync nudge when a turn timer or next-hand countdown hits 0s
+  useEffect(() => {
+    if (!room || room.lobby.status !== "playing") return;
+    const hitTurnZero =
+      (room.phase === "preflop" ||
+        room.phase === "flop" ||
+        room.phase === "turn" ||
+        room.phase === "river") &&
+      seconds <= 0;
+    const hitNextHandZero = room.phase === "showdown" && nextHandSecs !== null && nextHandSecs <= 0;
+    if (!hitTurnZero && !hitNextHandZero) return;
+    const timer = setTimeout(() => {
+      requestSync();
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [nextHandSecs, requestSync, room, seconds]);
 
   const own = room?.players.find((p) => p.user_id === player?.id);
   const isHost = room?.lobby.host_id === player?.id;
@@ -355,14 +371,12 @@ function PokerRoomPage() {
       unlockTurnAudio();
       setBusy(true);
       try {
-        await act({
-          data: {
-            action: name,
-            room: roomId,
-            player_id: player.id,
-            player_secret: player.secret,
-            ...(payload ? { payload } : {}),
-          },
+        await sendAction({
+          action: name,
+          room: roomId,
+          player_id: player.id,
+          player_secret: player.secret,
+          ...(payload ? { payload } : {}),
         });
         if (name === "leave") {
           setLeaveOpen(false);
@@ -381,7 +395,7 @@ function PokerRoomPage() {
         setBusy(false);
       }
     },
-    [act, navigate, player, query, roomId],
+    [navigate, player, query, roomId, sendAction],
   );
 
   async function handleJoinWithName(e: FormEvent<HTMLFormElement>) {

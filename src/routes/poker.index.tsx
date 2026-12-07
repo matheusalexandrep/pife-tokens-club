@@ -1,6 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { queryOptions, useSuspenseQuery, useQueryClient } from "@tanstack/react-query";
-import { useServerFn } from "@tanstack/react-start";
 import { useState, type FormEvent } from "react";
 import {
   Plus,
@@ -25,7 +24,7 @@ import { usePlayer } from "@/components/pife/player-context";
 import { NameDialog } from "@/components/pife/name-dialog";
 import { PokerLobbyDialog } from "@/components/poker/poker-dialogs";
 import { usePokerUpdates } from "@/components/poker/realtime";
-import { publicPokerLobbies, pokerAction } from "@/lib/poker/poker.functions";
+import { publicPokerLobbies } from "@/lib/poker/poker.functions";
 import { isPokerLobbyVisible, POKER_CAPACITIES } from "@/lib/poker/types";
 import { tokenFormat } from "@/lib/pife/types";
 import { toast } from "sonner";
@@ -54,7 +53,7 @@ export const Route = createFileRoute("/poker/")({
 type PendingAction = { type: "create" | "invite" } | { type: "join"; roomId: string } | null;
 
 function PokerLobbyPage() {
-  usePokerUpdates();
+  const { sendAction } = usePokerUpdates();
   const { data: publicRooms } = useSuspenseQuery(pokerLobbiesQuery);
   const { player, hasName, setName } = usePlayer();
   const [nameInput, setNameInput] = useState("");
@@ -64,7 +63,6 @@ function PokerLobbyPage() {
   const [tab, setTab] = useState("all");
   const [capacity, setCapacity] = useState("all");
   const [busy, setBusy] = useState<string | null>(null);
-  const act = useServerFn(pokerAction);
   const navigate = useNavigate();
   const query = useQueryClient();
 
@@ -85,14 +83,12 @@ function PokerLobbyPage() {
     }
     setBusy(id);
     try {
-      await act({
-        data: {
-          action: "join",
-          room: id,
-          player_id: player.id,
-          player_secret: player.secret,
-          payload: { player_name: activeName },
-        },
+      await sendAction({
+        action: "join",
+        room: id,
+        player_id: player.id,
+        player_secret: player.secret,
+        payload: { player_name: activeName },
       });
       await query.invalidateQueries({ queryKey: ["poker-lobbies"] });
       await navigate({ to: "/poker/sala/$roomId", params: { roomId: id } });

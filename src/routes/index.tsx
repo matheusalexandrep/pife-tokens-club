@@ -1,6 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { queryOptions, useSuspenseQuery, useQueryClient } from "@tanstack/react-query";
-import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Plus,
@@ -26,7 +25,7 @@ import { usePlayer } from "@/components/pife/player-context";
 import { NameDialog } from "@/components/pife/name-dialog";
 import { LobbyDialog } from "@/components/pife/lobby-dialogs";
 import { useLobbyUpdates } from "@/components/pife/realtime";
-import { publicLobbies, gameAction } from "@/lib/pife/game.functions";
+import { publicLobbies } from "@/lib/pife/game.functions";
 import {
   isLobbyVisible,
   LEAVE_RETURN_GRACE_SECONDS,
@@ -69,7 +68,7 @@ export const Route = createFileRoute("/")({
 type PendingAction = { type: "create" | "invite" } | { type: "join"; roomId: string } | null;
 
 function Index() {
-  useLobbyUpdates();
+  const { sendAction } = useLobbyUpdates();
   const { data: publicRooms } = useSuspenseQuery(lobbiesQuery);
   const { player, hasName, setName } = usePlayer();
   const [nameInput, setNameInput] = useState("");
@@ -88,7 +87,6 @@ function Index() {
   } | null>(null);
   const [localEmptySince, setLocalEmptySince] = useState<Record<string, string>>({});
   const previousCounts = useRef<Map<string, number>>(new Map());
-  const act = useServerFn(gameAction);
   const navigate = useNavigate();
   const query = useQueryClient();
 
@@ -189,14 +187,12 @@ function Index() {
     }
     setBusy(id);
     try {
-      await act({
-        data: {
-          action: "join",
-          room: id,
-          player_id: player.id,
-          player_secret: player.secret,
-          payload: { player_name: activeName },
-        },
+      await sendAction({
+        action: "join",
+        room: id,
+        player_id: player.id,
+        player_secret: player.secret,
+        payload: { player_name: activeName },
       });
       await query.invalidateQueries({ queryKey: ["lobbies"] });
       await navigate({ to: "/sala/$roomId", params: { roomId: id } });

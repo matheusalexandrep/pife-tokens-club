@@ -108,6 +108,7 @@ export const pokerAction = createServerFn({ method: "POST" })
   .inputValidator(pokerActionSchema)
   .handler(async ({ data }) => {
     const { getNeonSql } = await import("@/lib/db/neon.server");
+    const { notifyWsLobbiesChanged, notifyWsRoomChanged } = await import("@/lib/ws/notify.server");
     try {
       const sql = getNeonSql();
       const rows = (await sql.query(
@@ -120,7 +121,13 @@ export const pokerAction = createServerFn({ method: "POST" })
           JSON.stringify(data.payload ?? {}),
         ],
       )) as Array<{ id: string | null }>;
-      return rows[0]?.id ?? null;
+      const id = rows[0]?.id ?? null;
+      const targetRoom = data.room ?? id;
+      if (targetRoom) {
+        void notifyWsRoomChanged("poker", targetRoom);
+      }
+      void notifyWsLobbiesChanged("poker");
+      return id;
     } catch (error) {
       throw formatDbError(error);
     }
