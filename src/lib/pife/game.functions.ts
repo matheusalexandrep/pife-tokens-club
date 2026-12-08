@@ -50,13 +50,12 @@ export const roomRevision = createServerFn({ method: "POST" })
       if (data.player_id && data.player_secret) {
         await sql.query(
           `UPDATE public.lobby_members
-           SET last_seen_at = now()
+           SET last_seen_at = now(), left_at = NULL
            WHERE lobby_id = $1::uuid
              AND user_id = $2::uuid
              AND player_secret = $3::uuid
              AND NOT abandoned
-             AND left_at IS NULL
-             AND last_seen_at < now() - interval '5 seconds'`,
+             AND (left_at IS NOT NULL OR last_seen_at < now() - interval '5 seconds')`,
           [data.room, data.player_id, data.player_secret],
         );
       }

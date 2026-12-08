@@ -838,7 +838,7 @@ BEGIN
     AND left_at IS NULL
     AND last_seen_at > now() - interval '30 seconds';
 
-  -- Queued players (waiting_next_match) must never keep a lobby alive by themselves
+  -- Queued players (waiting_next_match / waiting_next_round) must never keep a lobby alive by themselves
   IF present_cnt = 0 OR NOT EXISTS (
     SELECT 1
     FROM public.lobby_members
@@ -846,6 +846,7 @@ BEGIN
       AND NOT abandoned
       AND left_at IS NULL
       AND NOT waiting_next_match
+      AND NOT waiting_next_round
       AND last_seen_at > now() - interval '30 seconds'
   ) THEN
     DELETE FROM public.lobbies WHERE id = p_room;
@@ -885,6 +886,7 @@ BEGIN
         AND NOT m.abandoned
         AND m.left_at IS NULL
         AND NOT m.waiting_next_match
+        AND NOT m.waiting_next_round
         AND m.last_seen_at > now() - interval '30 seconds'
     )
     OR (
@@ -916,17 +918,17 @@ DECLARE
   present_cnt integer;
   next_host uuid;
 BEGIN
-  -- Remove anyone still absent when the new round starts; disqualify 0-token players; reinstate returning players waiting for next round
+  -- Remove anyone still absent or abandoned when the new round starts; disqualify 0-token players; promote ALL present queued players into this round
   DELETE FROM public.lobby_members
-  WHERE lobby_id = p_room AND left_at IS NOT NULL;
+  WHERE lobby_id = p_room AND (abandoned OR left_at IS NOT NULL);
 
   UPDATE public.lobby_members
   SET eliminated = true, hand = '{}', hand_motion = NULL
-  WHERE lobby_id = p_room AND points <= 0 AND NOT waiting_next_match;
+  WHERE lobby_id = p_room AND points <= 0 AND NOT waiting_next_match AND NOT waiting_next_round;
 
   UPDATE public.lobby_members
-  SET waiting_next_round = false
-  WHERE lobby_id = p_room AND NOT abandoned AND NOT eliminated AND NOT waiting_next_match;
+  SET waiting_next_round = false, waiting_next_match = false
+  WHERE lobby_id = p_room AND NOT abandoned AND NOT eliminated AND left_at IS NULL AND points > 0;
 
   SELECT count(*) INTO present_cnt
   FROM public.lobby_members
@@ -1165,7 +1167,16 @@ BEGIN
     IF l.status NOT IN ('waiting', 'playing') THEN
       RAISE EXCEPTION 'Esta partida já foi encerrada.';
     END IF;
-    IF l.player_count >= l.capacity THEN
+
+    -- Free seats held by previously abandoned players so open spots are always joinable
+    DELETE FROM public.lobby_members
+    WHERE lobby_id = v_room AND abandoned;
+
+    SELECT count(*) INTO new_count
+    FROM public.lobby_members
+    WHERE lobby_id = v_room AND NOT abandoned AND left_at IS NULL;
+
+    IF new_count >= l.capacity THEN
       RAISE EXCEPTION 'A sala está cheia.';
     END IF;
 
@@ -1178,14 +1189,19 @@ BEGIN
       RAISE EXCEPTION 'A sala está cheia.';
     END IF;
 
+    -- Mid-match joiners wait ONLY for the current round and automatically enter the next round
     v_waiting := (l.status = 'playing');
 
-    INSERT INTO public.lobby_members(lobby_id, user_id, player_name, player_secret, seat, points, waiting_next_match)
-    VALUES (v_room, p_player_id, v_name, p_player_secret, cnt, l.match_tokens, v_waiting);
+    INSERT INTO public.lobby_members(lobby_id, user_id, player_name, player_secret, seat, points, waiting_next_match, waiting_next_round)
+    VALUES (v_room, p_player_id, v_name, p_player_secret, cnt, l.match_tokens, false, v_waiting);
+
+    SELECT count(*) INTO new_count
+    FROM public.lobby_members
+    WHERE lobby_id = v_room AND NOT abandoned AND left_at IS NULL;
 
     UPDATE public.lobbies
     SET
-      player_count = player_count + 1,
+      player_count = new_count,
       host_id = coalesce(host_id, p_player_id),
       empty_since = NULL,
       revision = revision + 1
@@ -1351,7 +1367,7 @@ BEGIN
   END IF;
 
   IF v_action = 'leave' THEN
-    IF l.status IN ('waiting', 'finished') OR p.waiting_next_match OR p.eliminated OR p.points <= 0 THEN
+    IF l.status IN ('waiting', 'finished') OR p.waiting_next_match OR p.waiting_next_round OR p.eliminated OR p.points <= 0 THEN
       DELETE FROM public.lobby_members WHERE lobby_id = v_room AND user_id = p_player_id;
       SELECT user_id INTO next_uid
       FROM public.lobby_members
@@ -1364,7 +1380,7 @@ BEGIN
       IF new_count = 0 OR NOT EXISTS (
         SELECT 1
         FROM public.lobby_members
-        WHERE lobby_id = v_room AND NOT abandoned AND left_at IS NULL AND NOT waiting_next_match
+        WHERE lobby_id = v_room AND NOT abandoned AND left_at IS NULL AND NOT waiting_next_match AND NOT waiting_next_round
       ) THEN
         DELETE FROM public.lobbies WHERE id = v_room;
       ELSE
@@ -1388,7 +1404,7 @@ BEGIN
       IF new_count = 0 OR NOT EXISTS (
         SELECT 1
         FROM public.lobby_members
-        WHERE lobby_id = v_room AND NOT abandoned AND left_at IS NULL AND NOT waiting_next_match
+        WHERE lobby_id = v_room AND NOT abandoned AND left_at IS NULL AND NOT waiting_next_match AND NOT waiting_next_round
       ) THEN
         DELETE FROM public.lobbies WHERE id = v_room;
       ELSE
@@ -1413,10 +1429,6 @@ BEGIN
     RAISE EXCEPTION 'A partida não está em andamento.';
   END IF;
 
-  IF p.waiting_next_match THEN
-    RAISE EXCEPTION 'Aguarde a partida atual terminar para entrar na mesa.';
-  END IF;
-
   IF v_action = 'next_round' THEN
     IF g.phase <> 'round_end' THEN
       RAISE EXCEPTION 'A rodada atual ainda está em andamento.';
@@ -1430,7 +1442,7 @@ BEGIN
     WHERE lobby_id = v_room
       AND NOT abandoned
       AND NOT eliminated
-      AND NOT waiting_next_match
+      AND points > 0
       AND left_at IS NULL;
 
     IF cnt <= 1 THEN
@@ -1439,15 +1451,15 @@ BEGIN
       WHERE lobby_id = v_room
         AND NOT abandoned
         AND NOT eliminated
-        AND NOT waiting_next_match
+        AND points > 0
         AND left_at IS NULL
       ORDER BY seat
       LIMIT 1;
-      DELETE FROM public.lobby_members WHERE lobby_id = v_room AND left_at IS NOT NULL;
+      DELETE FROM public.lobby_members WHERE lobby_id = v_room AND (abandoned OR left_at IS NOT NULL);
       UPDATE public.lobbies SET status = 'finished', player_count = cnt, revision = revision + 1 WHERE id = v_room;
       UPDATE public.game_states SET winner_id = next_uid, updated_at = now() WHERE lobby_id = v_room;
     ELSE
-      -- The round winner must NOT start the next round; rotate to the next eligible seat in table order
+      -- The round winner must NOT start the next round; rotate to the next eligible seat in table order (including queued players entering now)
       SELECT seat INTO winner_seat
       FROM public.lobby_members
       WHERE lobby_id = v_room AND user_id = g.round_winner_id;
@@ -1459,7 +1471,6 @@ BEGIN
           AND NOT abandoned
           AND NOT eliminated
           AND points > 0
-          AND NOT waiting_next_match
           AND left_at IS NULL
           AND user_id <> g.round_winner_id
         ORDER BY (seat - winner_seat + l.capacity) % l.capacity
@@ -1471,7 +1482,6 @@ BEGIN
           AND NOT abandoned
           AND NOT eliminated
           AND points > 0
-          AND NOT waiting_next_match
           AND left_at IS NULL
         ORDER BY seat
         LIMIT 1;
@@ -1481,6 +1491,10 @@ BEGIN
       UPDATE public.lobbies SET revision = revision + 1 WHERE id = v_room;
     END IF;
     RETURN v_room;
+  END IF;
+
+  IF p.waiting_next_match THEN
+    RAISE EXCEPTION 'Aguarde a próxima rodada começar para entrar na mesa.';
   END IF;
 
   IF g.phase = 'initial_draw' THEN
@@ -1570,7 +1584,8 @@ BEGIN
       AND user_id <> p_player_id
       AND NOT abandoned
       AND NOT eliminated
-      AND NOT waiting_next_match;
+      AND NOT waiting_next_match
+      AND NOT waiting_next_round;
 
     UPDATE public.lobby_members
     SET
@@ -1582,7 +1597,8 @@ BEGIN
       AND user_id <> p_player_id
       AND NOT abandoned
       AND NOT eliminated
-      AND NOT waiting_next_match;
+      AND NOT waiting_next_match
+      AND NOT waiting_next_round;
 
     UPDATE public.lobby_members
     SET
@@ -1591,9 +1607,14 @@ BEGIN
       points = points + gained_tokens
     WHERE lobby_id = v_room AND user_id = p_player_id;
 
+    -- Count all present players eligible for the next round (including players queued for the next round)
     SELECT count(*) INTO cnt
     FROM public.lobby_members
-    WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated AND NOT waiting_next_match;
+    WHERE lobby_id = v_room
+      AND NOT abandoned
+      AND NOT eliminated
+      AND points > 0
+      AND left_at IS NULL;
 
     IF cnt <= 1 THEN
       UPDATE public.lobbies SET status = 'finished', revision = revision + 1 WHERE id = v_room;
@@ -1766,7 +1787,8 @@ BEGIN
       AND user_id <> p_player_id
       AND NOT abandoned
       AND NOT eliminated
-      AND NOT waiting_next_match;
+      AND NOT waiting_next_match
+      AND NOT waiting_next_round;
 
     UPDATE public.lobby_members
     SET
@@ -1778,7 +1800,8 @@ BEGIN
       AND user_id <> p_player_id
       AND NOT abandoned
       AND NOT eliminated
-      AND NOT waiting_next_match;
+      AND NOT waiting_next_match
+      AND NOT waiting_next_round;
 
     UPDATE public.lobby_members
     SET
@@ -1787,9 +1810,14 @@ BEGIN
       points = points + gained_tokens
     WHERE lobby_id = v_room AND user_id = p_player_id;
 
+    -- Count all present players eligible for the next round (including players queued for the next round)
     SELECT count(*) INTO cnt
     FROM public.lobby_members
-    WHERE lobby_id = v_room AND NOT abandoned AND NOT eliminated AND NOT waiting_next_match;
+    WHERE lobby_id = v_room
+      AND NOT abandoned
+      AND NOT eliminated
+      AND points > 0
+      AND left_at IS NULL;
 
     IF cnt <= 1 THEN
       UPDATE public.lobbies SET status = 'finished', revision = revision + 1 WHERE id = v_room;

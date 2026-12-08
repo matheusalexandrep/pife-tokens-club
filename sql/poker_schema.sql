@@ -1568,23 +1568,54 @@ BEGIN
       RAISE EXCEPTION 'Esta partida de Poker já foi encerrada.';
     END IF;
 
-    SELECT min(s) INTO v_seat
-    FROM generate_series(0, pl.capacity - 1) s
-    WHERE NOT EXISTS (
-      SELECT 1 FROM public.poker_members WHERE lobby_id = v_room AND seat = s
-    );
-    IF v_seat IS NULL THEN
-      RAISE EXCEPTION 'A mesa está cheia.';
-    END IF;
-
     v_waiting := (pl.status = 'playing' AND g.phase IN ('dealer_draw', 'preflop', 'flop', 'turn', 'river'));
 
-    INSERT INTO public.poker_members(
-      lobby_id, user_id, player_name, player_secret, seat, chips, waiting_next_hand
-    )
-    VALUES (
-      v_room, p_player_id, v_name, p_player_secret, v_seat, pl.starting_chips, v_waiting
-    );
+    -- Free seats held by abandoned players that have no active chips in the pot (or outside an active hand)
+    DELETE FROM public.poker_members
+    WHERE lobby_id = v_room
+      AND abandoned
+      AND (hand_bet = 0 OR pl.status = 'waiting' OR g.phase IN ('waiting', 'showdown', 'dealer_draw'));
+
+    -- If this player previously abandoned and their row still exists in this hand (had pot contribution), reactivate cleanly for next hand
+    IF EXISTS (
+      SELECT 1 FROM public.poker_members
+      WHERE lobby_id = v_room AND user_id = p_player_id AND abandoned
+    ) THEN
+      UPDATE public.poker_members
+      SET
+        player_name = v_name,
+        player_secret = p_player_secret,
+        chips = pl.starting_chips,
+        hand = '{}',
+        round_bet = 0,
+        folded = v_waiting,
+        all_in = false,
+        acted = v_waiting,
+        spectating = false,
+        waiting_next_hand = v_waiting,
+        abandoned = false,
+        left_at = NULL,
+        last_seen_at = now(),
+        last_action = NULL,
+        last_action_amount = NULL
+      WHERE lobby_id = v_room AND user_id = p_player_id;
+    ELSE
+      SELECT min(s) INTO v_seat
+      FROM generate_series(0, pl.capacity - 1) s
+      WHERE NOT EXISTS (
+        SELECT 1 FROM public.poker_members WHERE lobby_id = v_room AND seat = s
+      );
+      IF v_seat IS NULL THEN
+        RAISE EXCEPTION 'A mesa está cheia.';
+      END IF;
+
+      INSERT INTO public.poker_members(
+        lobby_id, user_id, player_name, player_secret, seat, chips, waiting_next_hand
+      )
+      VALUES (
+        v_room, p_player_id, v_name, p_player_secret, v_seat, pl.starting_chips, v_waiting
+      );
+    END IF;
 
     SELECT count(*)::int INTO new_count
     FROM public.poker_members

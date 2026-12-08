@@ -103,13 +103,12 @@ export async function touchPlayerPresence(params: {
   const table = params.game === "pife" ? "public.lobby_members" : "public.poker_members";
   const rows = (await sql.query(
     `UPDATE ${table}
-     SET last_seen_at = now()
+     SET last_seen_at = now(), left_at = NULL
      WHERE lobby_id = $1::uuid
        AND user_id = $2::uuid
        AND player_secret = $3::uuid
        AND NOT abandoned
-       AND left_at IS NULL
-       AND last_seen_at < now() - interval '5 seconds'
+       AND (left_at IS NOT NULL OR last_seen_at < now() - interval '5 seconds')
      RETURNING user_id`,
     [params.room, params.player_id, params.player_secret],
   )) as Array<{ user_id: string }>;

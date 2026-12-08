@@ -596,4 +596,51 @@ describe.skipIf(!hasDb)("Poker PostgreSQL backend (Neon)", () => {
     expect(fin.players.find((pl) => pl.user_id === p1.id)?.chips).toBe(1100);
     expect(fin.players.find((pl) => pl.user_id === p2.id)?.chips).toBe(900);
   });
+
+  it("promotes mid-hand joiners into the next Poker hand and lets abandoned seats be reused cleanly", async () => {
+    const [p1, p2, p3] = [makePlayer("PK1"), makePlayer("PK2"), makePlayer("PK3")];
+    const id = await act(p1, "create", null, {
+      name: "Mesa Fila Poker",
+      capacity: 4,
+      starting_chips: 1000,
+      small_blind: 10,
+      big_blind: 20,
+      private: false,
+      player_name: p1.name,
+    });
+    expect(id).toBeTruthy();
+    createdPokerLobbies.push(id!);
+
+    await act(p2, "join", id!, { player_name: p2.name });
+    await act(p1, "start", id!);
+    const hand1 = await completeDealerDraw(id!, p1);
+    expect(hand1.hand_number).toBe(1);
+
+    // 3rd player joins mid-hand -> waits for next hand
+    await act(p3, "join", id!, { player_name: p3.name });
+    const mid = await roomState(p3, id!);
+    const p3Mid = mid.players.find((p) => p.user_id === p3.id);
+    expect(p3Mid?.waiting_next_hand).toBe(true);
+    expect(p3Mid?.card_count).toBe(0);
+
+    // End Hand 1 via fold and start Hand 2 -> p3 automatically enters Hand 2 with 2 cards
+    const actor = hand1.turn_id === p1.id ? p1 : p2;
+    await act(actor, "fold", id!);
+    await act(p1, "next_hand", id!);
+
+    const hand2 = await roomState(p3, id!);
+    expect(hand2.hand_number).toBe(2);
+    expect(hand2.players).toHaveLength(3);
+    const p3Hand2 = hand2.players.find((p) => p.user_id === p3.id);
+    expect(p3Hand2?.waiting_next_hand).toBe(false);
+    expect(p3Hand2?.hand).toHaveLength(2);
+
+    // If p3 leaves mid-hand (abandoned) and rejoins while Hand 2 is still running, they rejoin cleanly without PK error
+    await act(p3, "leave", id!);
+    await act(p3, "join", id!, { player_name: p3.name });
+    const rejoined = await roomState(p3, id!);
+    const p3Rejoined = rejoined.players.find((p) => p.user_id === p3.id);
+    expect(p3Rejoined?.abandoned).toBe(false);
+    expect(p3Rejoined?.waiting_next_hand).toBe(true);
+  });
 });

@@ -258,7 +258,8 @@ function GameRoom() {
     room.players.filter((p) => !p.abandoned && !p.left_at).length >= 2,
   );
   const waitingNextMatchCount =
-    room?.players.filter((p) => p.waiting_next_match && !p.abandoned).length ?? 0;
+    room?.players.filter((p) => (p.waiting_next_match || p.waiting_next_round) && !p.abandoned)
+      .length ?? 0;
   const matchTokens = room ? lobbyMatchTokens(room.lobby) : 10;
   const lossPenalty = room ? lobbyLossPenalty(room.lobby) : 1;
   const roundNumber = room?.round_number ?? 1;
@@ -1678,7 +1679,7 @@ function GameRoom() {
 
                 <div className="opponents my-6">
                   {room.players.map((p) => {
-                    const waiting = Boolean(p.waiting_next_match);
+                    const waiting = Boolean(p.waiting_next_match || p.waiting_next_round);
                     const eliminated = Boolean(!waiting && (p.eliminated || p.points <= 0));
                     const isWinner = p.user_id === room.round_winner_id;
                     return (
@@ -1693,7 +1694,7 @@ function GameRoom() {
                         </p>
                         <small>
                           {waiting
-                            ? "Na fila · próxima partida"
+                            ? `${tokenFormat(p.points)} tokens · Entra na rodada ${roundNumber + 1}`
                             : `${tokenFormat(p.points)} tokens${
                                 isWinner
                                   ? " · Bateu"
@@ -1710,16 +1711,14 @@ function GameRoom() {
                 </div>
 
                 <div className="text-center mt-6">
-                  {!own?.abandoned && !ownEliminated && !ownWaiting ? (
+                  {!own?.abandoned && !ownEliminated ? (
                     <Button disabled={busy} onClick={() => action("next_round")}>
                       <RotateCw size={15} />
                       {busy ? "Distribuindo…" : `Iniciar rodada ${roundNumber + 1}`}
                     </Button>
                   ) : (
                     <p className="text-xs text-muted-foreground">
-                      {ownWaiting
-                        ? "Você está na fila e entrará na mesa quando esta partida terminar."
-                        : "Aguardando os jogadores ativos iniciarem a próxima rodada…"}
+                      Aguardando os jogadores ativos iniciarem a próxima rodada…
                     </p>
                   )}
                 </div>
@@ -1835,11 +1834,13 @@ function GameRoom() {
                 <div
                   className="initial-draw-grid"
                   data-player-count={
-                    room.players.filter((p) => !p.abandoned && !p.waiting_next_match).length
+                    room.players.filter(
+                      (p) => !p.abandoned && !p.waiting_next_match && !p.waiting_next_round,
+                    ).length
                   }
                 >
                   {room.players
-                    .filter((p) => !p.abandoned && !p.waiting_next_match)
+                    .filter((p) => !p.abandoned && !p.waiting_next_match && !p.waiting_next_round)
                     .map((p) => {
                       const isSelf = p.user_id === player?.id;
                       const displayName = playerDisplayName(p);
